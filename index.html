@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- connect-src: the two map services the "Satellite map" buttons fetch from, and nothing else. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/ https://s3.amazonaws.com/elevation-tiles-prod/terrarium/">
+<title>AC Track Builder</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<!-- Shown until js/app.js has started; stays up if the page is opened in a way that cannot load the app. -->
+<div id="boot" style="position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:#1a1d22;color:#d8dbe0;font:15px/1.6 'Segoe UI',system-ui,sans-serif;text-align:center;padding:40px">
+  <div><b style="font-size:20px">AC Track Builder</b><br><br>Starting…<br><br>If this message stays, the page was opened as a plain file, which cannot load the app.<br>Run <b>AC Track Builder.lnk</b> (or <b>dist\AC Track Builder\AC Track Builder.exe</b>) instead.</div>
+</div>
+<header id="toolbar">
+  <div class="group">
+    <button data-action="new" title="New track (Ctrl+N)">New</button>
+    <button data-action="open" title="Open a project (Ctrl+O)">Open</button>
+    <button data-action="save" title="Save the project (Ctrl+S)">Save</button>
+    <button data-action="saveAs" title="Save the project under a new name (Ctrl+Shift+S)">Save as</button>
+    <button data-action="example" title="Open a small example circuit">Example</button>
+  </div>
+  <div class="group">
+    <button data-action="undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button data-action="redo" title="Redo (Ctrl+Y)">Redo</button>
+  </div>
+  <div class="group" id="tools">
+    <button data-tool="select" title="Select and move (V)">Select</button>
+    <button data-tool="draw" title="Draw the track (D)">Draw</button>
+    <button data-tool="start" title="Place the start/finish line (S)">Start line</button>
+    <button data-tool="pit" title="Add a pit lane (P)">Pit lane</button>
+    <button data-tool="area" title="Paint tarmac runoff or a gravel trap (A)">Area</button>
+    <button data-tool="road" title="Draw a service road: tarmac, concrete or gravel (O)">Road</button>
+    <button data-tool="kerb" title="Add a kerb: painted, normal, raised or sausage. Press on an edge of the track and drag along it (K)">Kerb</button>
+    <button data-tool="barrier" title="Draw a barrier: armco, concrete, catch fence, tyres or hay bales (B)">Barrier</button>
+    <button data-tool="item" title="Place buildings, grandstands, garages, gantries, cranes, marshal posts, tyre walls and hay bales (T)">Scenery</button>
+    <button data-tool="line" title="See the racing line and drag it where you want it; it is also the AI line (L)">Racing line</button>
+    <button data-tool="image" title="Move the reference image (R)">Image</button>
+    <button data-tool="measure" title="Measure a distance (M)">Measure</button>
+    <button data-tool="car" title="Place the reference car (C)">Car</button>
+  </div>
+  <div class="group" id="viewModes">
+    <button data-action="fit" title="Fit the track in the window (F)">Fit</button>
+    <button data-view="2d" title="Editor only">2D</button>
+    <button data-view="split" title="Editor and 3D preview">Split</button>
+    <button data-view="3d" title="3D preview only">3D</button>
+  </div>
+  <div class="spacer"></div>
+  <div class="group">
+    <button data-action="exportAc" class="primary" title="Write a track folder Assetto Corsa can load">Export to Assetto Corsa</button>
+    <button data-action="exportGlb" title="Save a .glb file to open in Blender">Export for Blender</button>
+  </div>
+</header>
+<div id="hint"></div>
+
+<main id="work">
+  <section id="views" class="split">
+    <div id="pane2d"><canvas id="c2d"></canvas><div id="toolOpts" hidden></div></div>
+    <div id="pane3d">
+      <canvas id="c3d"></canvas>
+      <div id="bar3d">
+        <button data-cam="orbit" title="Drag to rotate, right-drag to pan, wheel to zoom">Orbit</button>
+        <button data-cam="drive" title="Driver's-eye view round the lap, on the racing line or down the middle of the road">Drive</button>
+        <button data-action="fit3d" title="Frame the whole track">Reset view</button>
+        <span id="driveControls" hidden>
+          <button data-action="drivePlay" id="drivePlay">Play</button>
+          <input type="range" id="driveSlider" min="0" max="1000" value="0" title="Position round the lap">
+          <select id="driveSpeed" title="Speed">
+            <option value="60">60 km/h</option><option value="120" selected>120 km/h</option><option value="200">200 km/h</option><option value="300">300 km/h</option><option value="car">As a car would</option>
+          </select>
+          <select id="driveLine" title="Where on the road the camera drives">
+            <option value="line" selected>On the racing line</option><option value="centre">Middle of the road</option>
+          </select>
+        </span>
+      </div>
+      <div id="no3d" hidden>The 3D preview needs WebGL 2, which is not available here. Editing and exporting still work.</div>
+    </div>
+  </section>
+
+  <aside id="panel">
+    <details open>
+      <summary>Layout <span id="layoutCount" class="count"></span></summary>
+      <label>Working on <select id="layoutPick"></select></label>
+      <div class="row"><button data-action="layoutAdd" title="Add another way round the circuit, starting as a copy of this one">Add…</button><button data-action="layoutRename">Rename…</button><button data-action="layoutDelete">Delete</button></div>
+      <p class="info" id="layoutInfo"></p>
+    </details>
+
+    <details open>
+      <summary>Track</summary>
+      <label>Name <input data-path="meta.name" type="text" maxlength="60"></label>
+      <label>Default width (m) <input data-path="track.defaultWidth" type="number" min="2" max="60" step="0.5"></label>
+      <div class="row"><button data-action="widthAll" title="Give every node the default width">Width to all nodes</button><button data-action="reverse" title="Drive the lap the other way round">Reverse direction</button></div>
+      <div class="row"><button data-action="closeLoop">Close loop</button><button data-action="openLoop">Open loop</button></div>
+      <p class="info" id="trackInfo"></p>
+    </details>
+
+    <details open>
+      <summary>Selected node <span id="nodeCount" class="count"></span></summary>
+      <p class="info" id="nodeNone">Click a node to edit its width, camber and elevation. To select several: Ctrl-click adds one, Shift-click selects everything up to it, or drag a box.</p>
+      <div id="nodeFields" hidden>
+        <label>Width (m) <input data-node="width" type="number" min="2" max="60" step="0.25"></label>
+        <label title="Positive lifts the left edge as you drive (banking for a right-hand corner); negative lifts the right edge">Camber (°) <input data-node="camber" type="number" min="-45" max="45" step="0.5"></label>
+        <label>Elevation (m) <input data-node="elevation" type="number" step="0.1"></label>
+        <label>Kerbs here <select data-node="kerb">
+          <option value="auto">Automatic</option><option value="off">None</option><option value="left">Left side</option><option value="right">Right side</option><option value="both">Both sides</option>
+        </select></label>
+        <p class="info">Positive camber lifts the left edge (as you drive), negative the right. Values blend smoothly between nodes.</p>
+        <div class="row"><button data-action="deleteNodes">Delete node</button></div>
+      </div>
+    </details>
+
+    <details open>
+      <summary>Selected object <span id="objCount" class="count"></span></summary>
+      <p class="info" id="objNone">Nothing selected. Paint runoff, gravel and areas of trees with the Area tool, draw service roads with the Road tool and barriers with the Barrier tool, and place buildings and other scenery with the Scenery tool. What you draw is selected as soon as it is finished; later, click it with Select to change, move or delete it. Ctrl-click, or drag a box, to select several scenery items.</p>
+      <div id="objFields" hidden>
+        <label>Filled with <select data-obj="areaKind" data-options="area"></select></label>
+        <label>Trees <select data-obj="treeKind" data-options="tree"></select></label>
+        <label class="slider" title="From open parkland to thick wood">Density <input data-obj="density" type="range" min="1" max="100" step="1"> <span id="objDensity" class="count"></span></label>
+        <label title="Each tree comes out somewhat taller or shorter than this">Tree height (m) <input data-obj="treeHeight" type="number" min="3" max="30" step="0.5"></label>
+        <label class="check" title="On: the trees stand thick for 30 m in from every edge of the area and along the track, and thin out to a few in the middle, where they are hidden anyway. Far fewer trees for the game to draw. Off: the same all through."><input type="checkbox" data-obj="treeEdge"> Thick at the edges, thin inside</label>
+        <label>Kind of kerb <select data-obj="kerbType" data-options="kerb"></select></label>
+        <label title="Left and right as you drive the lap">Side of the track <select data-obj="kerbSide" data-options="kerbSide"></select></label>
+        <label>Width (m) <input data-obj="kerbWidth" type="number" min="0.4" max="3" step="0.1"></label>
+        <label title="The start of the kerb stays where it is">Length (m) <input data-obj="kerbLength" type="number" min="3" max="5000" step="1"></label>
+        <label>Made of <select data-obj="type" data-options="barrier"></select></label>
+        <label class="check"><input type="checkbox" data-obj="smooth"> Smooth curve through the points</label>
+        <label class="check"><input type="checkbox" data-obj="closed"> Closed loop</label>
+        <label>Surface <select data-obj="surface" data-options="road"></select></label>
+        <label>Width (m) <input data-obj="roadWidth" type="number" min="2" max="30" step="0.5"></label>
+        <label>Kind <select data-obj="itemKind" data-options="item"></select></label>
+        <label>Style <select data-obj="style"></select></label>
+        <label><span id="objSizeLabel">Length (m)</span> <input data-obj="size" type="number" step="0.5"></label>
+        <label>Depth (m) <input data-obj="depth" type="number" step="0.5"></label>
+        <label><span id="objHeightLabel">Height (m)</span> <input data-obj="height" type="number" step="0.5"></label>
+        <label title="The way its front faces: 0 is along +x (right on the screen), 90 is down the screen.">Facing (°) <input data-obj="rot" type="number" min="0" max="360" step="1"></label>
+        <p class="info" id="objInfo"></p>
+        <div class="row"><button data-action="deleteObject">Delete</button></div>
+      </div>
+    </details>
+
+    <details>
+      <summary>Start line and grid</summary>
+      <p class="info">Use the Start line tool and click the track, or drag the S/F marker.</p>
+      <label>Grid slots <input data-path="start.slots" type="number" min="1" max="40" step="1"></label>
+      <label>Slot spacing (m) <input data-path="start.spacing" type="number" min="4" max="20" step="0.5"></label>
+      <label>Pole position <select data-path="start.pole"><option value="left">Left</option><option value="right">Right</option></select></label>
+    </details>
+
+    <details>
+      <summary>Pit lane</summary>
+      <p class="info" id="pitInfo"></p>
+      <label>Side <select data-path="pit.side"><option value="left">Left of travel</option><option value="right">Right of travel</option></select></label>
+      <label>Lane width (m) <input data-path="pit.width" type="number" min="3" max="12" step="0.5"></label>
+      <label>Pit boxes <input data-path="pit.boxes" type="number" min="1" max="40" step="1"></label>
+      <label>Box depth (m) <input data-path="pit.apron" type="number" min="0" max="12" step="0.5"></label>
+      <label>Gap to track (m) <input data-path="pit.gap" type="number" min="0.5" max="30" step="0.5"></label>
+      <label class="check"><input type="checkbox" data-path="pit.garages"> Garages behind the pit boxes</label>
+      <label title="What the pit wall and the barrier behind the pits are made of.">Pit barriers <select data-path="pit.wall" data-options="barrier"><option value="auto">Same as the track</option></select></label>
+      <label title="Where the speed limit begins, in metres from the start of the pit lane. Up to here the lane is ordinary road. Empty = automatic: where the lane has fully left the track.">Limit starts (m in) <input data-path="pit.limitIn" data-nullable type="number" min="0" max="5000" step="1"></label>
+      <label title="Where the speed limit ends, in metres before the end of the pit lane. Empty = automatic: where the lane starts to rejoin the track.">Limit ends (m before exit) <input data-path="pit.limitOut" data-nullable type="number" min="0" max="5000" step="1"></label>
+      <p class="info">The two pink lines across the lane are where the speed limit starts and ends: drag their handles with Select, or type the distances. They always stay outside the pit boxes.</p>
+      <div class="row"><button data-action="pitLimitsAuto" title="Put both speed-limit lines back where the lane leaves and rejoins the track">Automatic limit lines</button></div>
+      <div class="row"><button data-action="pitRegen" title="Rebuild the lane beside the track between its current ends">Regenerate</button><button data-action="pitRemove">Remove</button></div>
+    </details>
+
+    <details>
+      <summary>Lines, kerbs and barriers</summary>
+      <label class="check"><input type="checkbox" data-path="extras.lines"> White edge lines</label>
+      <label class="check"><input type="checkbox" data-path="extras.kerbs"> Kerbs</label>
+      <label title="What the automatic kerbs are, and what the Kerb tool starts with. Painted: flat paint. Normal: a low ramp. Raised: climbs to 8.5 cm at the back. Sausage: a normal kerb with a yellow hump 11 cm tall along its outer part.">Kind of kerb <select data-path="extras.kerbType" data-options="kerb"></select></label>
+      <label>Kerb corners tighter than (m radius) <input data-path="extras.kerbRadius" type="number" min="10" max="500" step="5"></label>
+      <label>Kerb width (m) <input data-path="extras.kerbWidth" type="number" min="0.4" max="3" step="0.1"></label>
+      <p class="info" id="kerbInfo"></p>
+      <div class="row"><button data-action="kerbsAuto" title="Throw away the kerbs kept by hand in this layout and put kerbs at the corners again">Automatic kerbs again</button></div>
+      <label class="check" title="A band of laid rubber and single tyre marks along the racing line, which the game fades in as grip builds, plus a few skid marks that are always there."><input type="checkbox" data-path="extras.groove"> Rubber and tyre marks on the racing line</label>
+      <label class="slider" title="How much rubber and how dark: 100% is a heavily used circuit, 60% the usual, 10% a faint trace. The width of the band and the number of marks stay the same.">Amount of rubber <input data-path="extras.grooveAmount" type="range" min="10" max="150" step="5"> <span id="grooveAmount" class="count"></span></label>
+      <label class="check" title="On: a lap that puts the car on tarmac runoff does not count, as on grass. Off: runoff is part of the track."><input type="checkbox" data-path="extras.runoffOffTrack"> Tarmac runoff is off the track</label>
+      <label class="check"><input type="checkbox" data-path="extras.barriers"> Barriers round the track</label>
+      <label>Made of <select data-path="extras.barrierType" data-options="barrier"></select></label>
+      <label>Barrier distance from track (m) <input data-path="extras.barrierDist" type="number" min="1" max="60" step="0.5"></label>
+      <label title="Height of the top of the rail above the ground. Each beam is 0.31 m tall: one beam up to 0.75 m, two from 0.76 m, three from 1.1 m. What cars hit is an unseen wall that is never lower than 1.1 m.">Armco height (m) <input data-path="extras.barrierHeight" type="number" min="0.4" max="2" step="0.05"></label>
+      <p class="info">Barriers go round the outside of painted runoff and gravel by themselves. To move, reshape or delete them, make them editable; more can be drawn with the Barrier tool either way.</p>
+      <div class="row"><button data-action="barriersEdit" title="Turns the automatic barriers into separate pieces you can move, reshape, retype and delete. They no longer follow the track afterwards.">Make barriers editable</button></div>
+    </details>
+
+    <details>
+      <summary>Racing line and AI</summary>
+      <p class="info" id="lineInfo"></p>
+      <label class="check" title="Off: the line is only drawn while the Racing line tool is picked."><input type="checkbox" data-path="line.show"> Always show the line in the 2D view</label>
+      <label title="How close the line may come to the edge of the road: about half a car's width, and a little more.">Keep from the edge (m) <input data-path="line.clear" type="number" min="0.5" max="5" step="0.1"></label>
+      <label class="check" title="Writes ai\fast_lane.ai (this line) and ai\pit_lane.ai (the way through the pits), which the game's AI cars follow. Off: empty placeholders, for Practice and Hotlap only."><input type="checkbox" data-path="line.ai"> Write it as the AI line when exporting</label>
+      <div class="row">
+        <button data-action="deletePin" title="Remove the selected point of the line (Delete)">Remove point</button>
+        <button data-action="lineAuto" title="Remove every point placed by hand">Back to the automatic line</button>
+      </div>
+      <p class="info">The rubber on the road follows this line too.</p>
+    </details>
+
+    <details>
+      <summary>Terrain</summary>
+      <label class="check"><input type="checkbox" data-path="terrain.enabled"> Generate terrain</label>
+      <label>Margin around track (m) <input data-path="terrain.margin" type="number" min="20" max="1000" step="10"></label>
+      <label>Grid cell (m) <input data-path="terrain.cell" type="number" min="1" max="25" step="0.5"></label>
+      <label>Grass verge width (m) <input data-path="terrain.verge" type="number" min="1" max="30" step="0.5"></label>
+      <label>Background hills (m) <input data-path="terrain.hills" type="number" min="0" max="200" step="1"></label>
+      <label>Hill size (m) <input data-path="terrain.hillScale" type="number" min="20" max="2000" step="10"></label>
+      <label>Hill pattern <input data-path="terrain.seed" type="number" min="0" max="999999" step="1"></label>
+      <label class="check" title="Adds a settings file that asks Custom Shaders Patch to grow 3D grass blades on the grass. Plain Assetto Corsa ignores it."><input type="checkbox" data-path="terrain.grassFx"> 3D grass in game (Custom Shaders Patch)</label>
+    </details>
+
+    <details>
+      <summary>Reference image and map</summary>
+      <div class="row"><button data-action="loadImage">Load image…</button><button data-action="removeImage">Remove</button></div>
+      <p class="info">You can also drop an image onto the editor, or paste one with Ctrl+V.</p>
+      <label class="check"><input type="checkbox" data-path="reference.visible"> Show</label>
+      <label class="check"><input type="checkbox" data-path="reference.locked"> Lock position</label>
+      <label>Opacity <input type="range" data-path="reference.opacity" min="0.05" max="1" step="0.05"></label>
+      <label>Scale (metres per pixel) <input data-path="reference.mpp" type="number" min="0.0001" step="0.01"></label>
+      <label>Rotation (°) <input data-path="reference.rotation" type="number" min="-360" max="360" step="0.5"></label>
+      <div class="row"><button data-action="calibrate" title="Click two points a known distance apart">Calibrate scale…</button></div>
+
+      <p class="subhead">Satellite map</p>
+      <p class="info">In Google Maps, right-click the middle of the circuit and click the coordinates to copy them (or copy the link from the address bar), then paste here.</p>
+      <label class="stack">Coordinates or Google Maps link
+        <input id="mapCoords" type="text" spellcheck="false" autocomplete="off" placeholder="52.07330, -1.01470">
+      </label>
+      <p class="info" id="mapParsed"></p>
+      <label title="How much ground the picture covers, side to side. A smaller area gives a sharper picture.">Area across <select id="mapSize">
+        <option value="500">500 m</option><option value="1000">1 km</option><option value="2000" selected>2 km</option><option value="3000">3 km</option><option value="5000">5 km</option><option value="8000">8 km</option>
+      </select></label>
+      <div class="row"><button data-action="mapLoad" title="Fetches a satellite picture of that place from Esri and places it true to scale. Only the location is sent.">Load satellite map</button></div>
+      <div class="pct" title="100% is life size. Changing it resizes the map and everything drawn on it together: the track, pit lane, start line and heights. Road widths stay as they are. The slider runs from 50% to 500%; type a number for anything from 10% to 1000%.">
+        <span>Map scale</span>
+        <input type="range" id="mapScale" min="0" max="1000" step="1" value="301" aria-label="Map scale">
+        <input type="number" id="mapScaleNum" min="10" max="1000" step="1" aria-label="Map scale in percent"><i>%</i>
+      </div>
+      <div class="row"><button data-action="mapElevation" title="Sets the elevation of every node from real terrain heights under the track (open Terrain Tiles data). Only the location is sent.">Apply map elevation to track</button></div>
+      <div class="pct" title="Exaggerates the rises and falls: at 200% every hill is twice as tall and twice as steep. The lowest point of the track stays where it is. 100% is the heights as they were measured or typed in. Works with or without a map. The slider runs from 50% to 500%; type a number for anything from 10% to 1000%.">
+        <span>Height scale</span>
+        <input type="range" id="heightScale" min="0" max="1000" step="1" value="301" aria-label="Height scale">
+        <input type="number" id="heightScaleNum" min="10" max="1000" step="1" aria-label="Height scale in percent"><i>%</i>
+      </div>
+      <p class="info" id="mapInfo"></p>
+    </details>
+
+    <details>
+      <summary>Reference car</summary>
+      <label class="check"><input type="checkbox" data-path="car.visible"> Show car</label>
+      <label>Type <select data-path="car.preset">
+        <option value="gt">GT car</option><option value="formula">Formula car</option><option value="hatch">Hatchback</option><option value="kart">Kart</option>
+      </select></label>
+      <p class="info" id="carInfo"></p>
+      <div class="row"><button data-action="carToStart">Put on start line</button><button data-action="carTurn">Turn around</button></div>
+    </details>
+
+    <details>
+      <summary>Mesh detail</summary>
+      <label>Road mesh step (m) <input data-path="detail.step" type="number" min="0.75" max="5" step="0.25"></label>
+      <p class="info" id="meshInfo"></p>
+    </details>
+  </aside>
+</main>
+
+<section id="profile">
+  <div id="profileGrip" role="separator" aria-orientation="horizontal" tabindex="0" title="Drag up or down to resize this strip. Double-click to put it back."></div>
+  <div class="tabs" id="profileTabs">
+    <button data-profile="elevation">Elevation</button>
+    <button data-profile="camber">Camber</button>
+    <button data-profile="width">Width</button>
+    <span class="tip" title="Drag a dot up or down; hold Shift while dragging for fine steps. Double-click the curve to add a node. Turn the mouse wheel to zoom in along the lap, Ctrl + wheel to zoom the height, Shift + wheel to scroll. When zoomed in, drag the background or the bar along the bottom to move.">Drag a dot up or down (Shift = fine steps). Double-click the curve to add a node. Wheel zooms along the lap, Ctrl + wheel zooms the height; drag the background to move.</span>
+    <span class="zoom">
+      <span id="stripZoom"></span>
+      <button data-action="stripZoomOut" title="Zoom out along the lap" aria-label="Zoom out along the lap">−</button>
+      <button data-action="stripZoomIn" title="Zoom in along the lap. The mouse wheel does the same, around the pointer." aria-label="Zoom in along the lap">+</button>
+      <button data-action="stripZoomReset" title="Show the whole lap and fit the heights again">Whole lap</button>
+    </span>
+  </div>
+  <canvas id="cprof"></canvas>
+</section>
+
+<footer id="status">
+  <span id="stLength"></span>
+  <span id="stCursor"></span>
+  <span id="stZoom"></span>
+  <span class="spacer"></span>
+  <button id="stWarn" hidden></button>
+</footer>
+
+<div id="modal" hidden></div>
+<div id="toasts"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

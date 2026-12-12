@@ -1,0 +1,8 @@
+{
+  "name": "ac-track-builder",
+  "productName": "AC Track Builder",
+  "version": "1.0.0",
+  "description": "Draw a circuit over a reference image and export it for Assetto Corsa and Blender",
+  "main": "main.js",
+  "private": true
+}
