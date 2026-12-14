@@ -1,7 +1,7 @@
 // WebGL2 preview of the generated scene: lit, textured meshes with an orbit camera and a
 // driver's-eye fly-through along the lap.
 
-import { getTexture, textureNames, MATERIALS } from './textures.js';
+import { getTexture, texOf, MATERIALS } from './textures.js';
 import { pathAt, sampleAt } from './spline.js';
 import { roadPoint } from './track.js';
 import { racingLine, lineSpeeds } from './line.js';
@@ -72,10 +72,16 @@ export class View3D {
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     this.u = {};
     for (const n of ['uVP', 'uTex', 'uColor', 'uUseTex', 'uCut', 'uSun', 'uEye', 'uFog', 'uFogDensity']) this.u[n] = gl.getUniformLocation(prog, n);
-    this.textures = {};
-    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-    for (const name of textureNames()) {
-      const src = getTexture(name), t = gl.createTexture();
+    this.textures = {};          // made as scenes come to use them (the Australian trees and the other grounds are rarely needed)
+    this.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    this.bindInput();
+    new ResizeObserver(() => this.requestRender()).observe(canvas);
+  }
+
+  /** The GL texture for one of the procedural pictures, painted and uploaded the first time it is asked for. */
+  texture(name) {
+    if (!this.textures[name]) {
+      const gl = this.gl, src = getTexture(name), t = gl.createTexture(), aniso = this.aniso;
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, src.w, src.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(src.data.buffer, src.data.byteOffset, src.data.byteLength));
       gl.generateMipmap(gl.TEXTURE_2D);
@@ -84,8 +90,7 @@ export class View3D {
       if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
       this.textures[name] = t;
     }
-    this.bindInput();
-    new ResizeObserver(() => this.requestRender()).observe(canvas);
+    return this.textures[name];
   }
 
   setScene(scene, D) {
@@ -109,7 +114,9 @@ export class View3D {
       const ib = gl.createBuffer(); buffers.push(ib);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.idx, gl.STATIC_DRAW);
       // drawn in three passes: 0 solid, 1 painted decals, 2 alpha-blended decals and see-through fences
-      this.items.push({ vao, buffers, count: m.idx.length, mat: MATERIALS[m.mat] || MATERIALS.wall, pass: m.alpha ? 2 : m.decal ? 1 : 0 });
+      const mat = MATERIALS[m.mat] || MATERIALS.wall;
+      // the ground's pictures depend on what the project's ground is (scene.skin)
+      this.items.push({ vao, buffers, count: m.idx.length, mat, tex: mat.tex ? this.texture(texOf(scene, mat.tex)) : null, pass: m.alpha ? 2 : m.decal ? 1 : 0 });
     }
     gl.bindVertexArray(null);
     if (!this.fitted && D && D.ok) { this.fit(); this.fitted = true; }
@@ -252,7 +259,7 @@ export class View3D {
       }
       for (const it of this.items) {
         if (it.pass !== pass) continue;
-        const tex = it.mat.tex && this.textures[it.mat.tex];
+        const tex = it.tex;
         if (tex) { gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1f(this.u.uUseTex, 1); }
         else { gl.uniform1f(this.u.uUseTex, 0); gl.uniform3f(this.u.uColor, it.mat.color[0] / 255, it.mat.color[1] / 255, it.mat.color[2] / 255); }
         gl.uniform1f(this.u.uCut, it.mat.cutout ? 0.5 : 0);

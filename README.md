@@ -137,6 +137,23 @@ on the line of a road or barrier.
     the panel has:
     - *Trees*: *Mixed woodland* (stands of conifers, birches, poplars and broadleaved trees that
       run into each other), or one kind only: *Broadleaf*, *Conifer*, *Birch*, *Poplar*.
+      For Western Australia there is *Perth bushland (mixed)* and its kinds one by one:
+
+      | Kind | What it is | Height at a *Tree height* of 10 m |
+      | --- | --- | --- |
+      | *Jarrah / marri* | Rough dark trunk, bare to a fork, leaves in clumps on the limb ends | 15 m |
+      | *White gum (tuart, wandoo)* | Pale smooth trunk, slimmer and more open | 17 m |
+      | *Paperbark* | Stout cream trunks under a dense dark crown: lakes and swamps | 8 m |
+      | *Sheoak* | Wispy grey-green needles that hang | 10.5 m |
+      | *Banksia* | Low and gnarled, stiff leaves, yellow flower cones | 6 m |
+      | *Grass tree* | Black trunk, a ball of grass-like leaves, often a flower spike | 2.8 m |
+      | *Low scrub* | Bushes to head height, some in yellow flower. Nothing to hit: a car goes through | 1.6 m |
+      | *WA Christmas tree* | Covered in orange blossom | 7 m |
+
+      *Perth bushland* mixes them the way the coastal plain does: stands of jarrah and marri
+      with white gums among them, banksia and sheoak on the sand between, grass trees and scrub
+      under it all, and the odd paperbark and Christmas tree. Set *Tree height* to 10 m or so
+      for it: the gums then stand 15 to 17 m and the scrub at knee to head height.
     - *Density*, a slider from open parkland (a tree every 30 m) to thick wood (one every 3 m);
       the spacing is shown beside it, and the note below says about how many trees that makes.
     - *Tree height*: the usual height. Every tree comes out between about three quarters and
@@ -377,6 +394,13 @@ Things to know:
   break up the repeat (`grass_tint_…`), and a worn, dusty strip along the road edges (`edge_wear`).
   With *3D grass in game* ticked (*Terrain*), the export also asks Custom Shaders Patch to grow
   its 3D grass on it. That needs CSP with GrassFX switched on; without CSP the option does nothing.
+- **Other ground.** *Ground* (*Terrain*) swaps the pictures of those three layers, for the whole
+  project: *Green grass*, *Dry summer grass* (straw coloured), *Sandy grass* (tussocks of dry
+  grass over about half of pale sand), *Sand* (bare, with a few tufts) and *Red dirt*. The
+  meshes, their names and the materials (`tb_grass`, `tb_tint`, `tb_wear`) stay the same, so it
+  drives as grass whichever you pick; only the textures inside the model differ
+  (`tb_grass_sandy.dds` and so on). 3D grass is asked for on the three kinds of grass and not on
+  sand or red dirt. For a gravel trap or a sealed runoff, paint an area on top as before.
 
 ### Keys
 
@@ -487,7 +511,8 @@ that shows the vanishing road only needs exporting again.
   point is in its texture coordinates (the V value picks a row of the rubber texture), so editing
   its UVs changes that.
 - `catch_fence_…` uses a see-through material (`tb_fence`) and `trees_…` a cut-out one
-  (`tb_tree`); both come into Blender with the right blend mode set.
+  (`tb_tree`; the Western Australian trees are `trees_treeAu_…` with `tb_treeAu`); all come into
+  Blender with the right blend mode set.
 - If Blender is installed, the app offers to save a `.blend` next to the `.glb` as well.
 
 To get an edited model back into the game, the usual route is Blender › export FBX › open it in
@@ -517,8 +542,12 @@ blending on and its meshes marked transparent; the trees are `ksPerPixelAT` with
   nothing moves when hit. Buildings have no interiors, and one cannot be an L or have a wing:
   put two side by side. Crane booms and jibs have no collision (the truck and the foot of the
   tower do).
-- Trees are flat pictures, four kinds with four drawings each, at most 30,000 on a track. They do
+- Trees are flat pictures, twelve kinds with four drawings each, at most 30,000 on a track. They do
   not follow the seasons or sway, and an area cannot have a hole cut in it (draw two areas).
+  The Western Australian kinds are a second texture (2048 × 4096, about 11 MB in the model),
+  which only goes into a track that plants one of them.
+- The ground is one kind for the whole project: there is no painting sand here and grass there,
+  other than with gravel and runoff areas.
 - Layouts: at most eight; each must be a closed loop to export; each is a whole model of its
   own, so the exported folder and the export time grow with every layout. The road of the other
   layouts is laid flat on this layout's ground: where two layouts cross at different heights, or
@@ -552,8 +581,9 @@ blending on and its meshes marked transparent; the trees are `ksPerPixelAT` with
 ## Project files
 
 `.actrack` files are plain JSON with the reference picture inside. This version writes format
-version 6 (kerbs kept by hand and their kinds, the amount of rubber, and woods that are thin
-inside are new in it; version 5 added layouts, service roads, and the style, depth and height of
+version 7 (the Western Australian trees and ground other than green grass are new in it; an
+older copy of the app refuses a version 7 file rather than lose them; version 6 added kerbs kept
+by hand and their kinds, the amount of rubber, and woods that are thin inside; version 5 layouts, service roads, and the style, depth and height of
 buildings, gantries and cranes; version 4 areas of trees and the racing line). A version 5 file
 opens with its kerbs automatic and of the normal kind, as they were; its rubber comes out lighter
 (60%: set *Amount of rubber* to 100% for what it was) and its areas of trees thin inside (untick
@@ -572,7 +602,7 @@ such a file with the heights as they are and simply forgets the figure.
 
 ## What has and has not been tested
 
-Tested on this machine: the geometry and file writers (47 automated checks in `tests\`), the editor
+Tested on this machine: the geometry and file writers (48 automated checks in `tests\`), the editor
 tools, and in the built desktop app saving, reopening, both exports, the unsaved-changes prompt and
 crash recovery. An exported `.kn5` was read back with an independent reader (`tools\kn5-dump.ps1`),
 which also reads Kunos' own tracks and applies the same convention checks to both.
@@ -608,6 +638,11 @@ looked at in the 3D preview. The exported `fast_lane.ai` and `pit_lane.ai` were 
 `tools\ai-dump.ps1`, which shares no code with the app and passes Kunos' Magione files by the same
 rules.
 
+The Western Australian trees and the kinds of ground were looked at in the 3D preview (every kind
+of tree, bushland on sandy grass from above, from the trackside and from among the trees), picked
+from the panel's two lists with undo and redo, and exported from the built app; the model was read
+back with `tools\kn5-dump.ps1`.
+
 Kerbs (clicking an automatic one, dragging an end, sliding it, changing its kind, side, width and
 length, Delete and undo, laying new ones with the Kerb tool by dragging and by a click, *Automatic
 kerbs again*, reversing the direction), the *Amount of rubber* slider, the tree areas' *Thick at
@@ -642,8 +677,13 @@ Not tested here:
 - **The AI line in the game.** The files have the right layout and sensible values, but no AI car
   has been watched driving them: whether the cars stay on the road, how fast they go, and whether
   they find the pit lane and their boxes are all unknown until someone runs a race.
-- **Areas of trees in the game**: how the four kinds look there, and the frame rate with many
+- **Areas of trees in the game**: how the kinds look there, and the frame rate with many
   thousands of them.
+- **The Western Australian trees and the other grounds in the game**: their colours under the
+  game's lighting (they were only seen in the app's preview), and what Custom Shaders Patch's 3D
+  grass does on dry and sandy grass. It decides where to grow from the colour of the texture, so
+  it may grow thinly or not at all on straw-coloured ground, and its blades may be greener than
+  the ground under them. If it looks wrong, untick *3D grass in game*.
 - **The kinds of kerb in the game**: how painted, raised and sausage kerbs feel and what the hump
   does to a car, whether the game takes the painted kerb's own surface (`PAINT` in
   `data\surfaces.ini`, written like the app's other surfaces of its own), and how much the

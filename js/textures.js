@@ -3,6 +3,7 @@
 // colour of transparent texels, which the alpha decals (rubber, worn verge, grass tint) need.
 
 import { mulberry32 } from './mesh.js';
+import { AU_SHAPES, AU_ROWS, makeTreeAu } from './flora.js';
 
 /**
  * Material table shared by the preview and both exporters.
@@ -39,6 +40,7 @@ export const MATERIALS = {
   lattice:   { tex: 'lattice', color: [232, 180, 30], cutout: true, shade: { ambient: 0.45, diffuse: 0.4, specular: 0.1, specExp: 12 } },
   concrete:  { tex: 'concrete', color: [168, 166, 160] },
   tree:      { tex: 'tree', color: [60, 96, 44], cutout: true, shade: { ambient: 0.5, diffuse: 0.25, specular: 0, specExp: 10 } },
+  treeAu:    { tex: 'treeAu', color: [78, 96, 56], cutout: true, shade: { ambient: 0.5, diffuse: 0.25, specular: 0, specExp: 10 } },
   fence:     { tex: 'fence', color: [150, 155, 160], blend: true, shade: { ambient: 0.25, diffuse: 0.25, specular: 0.1, specExp: 10 } },
   tint:      { tex: 'tint', color: [120, 120, 70], alpha: true },
   wear:      { tex: 'wear', color: [122, 108, 76], alpha: true },
@@ -48,6 +50,31 @@ export const MATERIALS = {
   car_glass: { color: [32, 48, 60] },
   car_tyre:  { color: [24, 24, 26] }
 };
+
+/**
+ * What the ground is: the grass texture, the large patches of colour laid over it (tint) and the worn
+ * strip beside the track (wear) each come in these kinds. `bare`: no grass grows on it (no 3D grass in game).
+ * The meshes and materials are the same whatever the ground is; only the pictures differ (see groundSkin).
+ */
+export const GROUND_STYLES = {
+  lush:    { label: 'Green grass' },
+  dry:     { label: 'Dry summer grass',
+    grass: { seed: 41, dark: [104, 104, 54], mid: [146, 136, 74], dry: [182, 164, 100], blades: 110000, straw: 0.5, strawTo: [196, 178, 112] },
+    tint: [[96, 106, 50], [190, 172, 106]], wear: [156, 138, 96] },
+  sandy:   { label: 'Sandy grass',
+    grass: { seed: 43, dark: [112, 112, 62], mid: [150, 140, 84], dry: [176, 160, 104], blades: 62000, straw: 0.45, strawTo: [190, 172, 116], sand: [202, 188, 150], cover: 0.5 },
+    tint: [[128, 128, 74], [218, 204, 166]], wear: [204, 190, 154] },
+  sand:    { label: 'Sand', bare: true,
+    grass: { seed: 47, dark: [128, 122, 78], mid: [160, 148, 98], dry: [180, 164, 112], blades: 7000, straw: 0.7, strawTo: [176, 160, 112], sand: [212, 200, 166], cover: 0.12 },
+    tint: [[184, 170, 136], [230, 220, 190]], wear: [214, 202, 170] },
+  reddirt: { label: 'Red dirt', bare: true,
+    grass: { seed: 53, dark: [120, 104, 60], mid: [160, 138, 82], dry: [186, 162, 100], blades: 12000, straw: 0.75, strawTo: [196, 172, 110], sand: [172, 96, 58], cover: 0.16, pebbles: true },
+    tint: [[142, 72, 44], [200, 126, 82]], wear: [156, 90, 58] }
+};
+/** Which pictures stand in for 'grass', 'tint' and 'wear' on ground of this kind: { grass: 'grass_sandy', ... }, or {} for green grass. */
+export const groundSkin = style => (GROUND_STYLES[style] && style !== 'lush' ? { grass: `grass_${style}`, tint: `tint_${style}`, wear: `wear_${style}` } : {});
+/** The picture a scene uses where a material names texture `name`. */
+export const texOf = (scene, name) => (scene && scene.skin && scene.skin[name]) || name;
 
 /** How many metres one repeat of a world-mapped texture covers. */
 export const GRASS_TILE = 8, TINT_TILE = 128, ROAD_TILE = 12, GRAVEL_TILE = 5, RUNOFF_TILE = 10, CONCRETE_TILE = 9;
@@ -461,8 +488,20 @@ const GENERATORS = {
     });
   },
   tree: makeTree,
-  // Worn, dry strip where grass meets the track. x = 0 at the track edge, 1 at the outer side; y runs along.
-  wear() {
+  treeAu: () => makeTreeAu({ mulberry32, tileNoise, cell: TREE_CELL, variants: TREE_VARIANTS }),
+  wear: () => makeWear([132, 118, 80]),
+  tint: () => makeTint([44, 70, 30], [142, 136, 80])
+};
+for (const [key, g] of Object.entries(GROUND_STYLES)) {
+  if (!g.grass) continue;
+  GENERATORS[`grass_${key}`] = () => makeGround(g.grass);
+  GENERATORS[`tint_${key}`] = () => makeTint(g.tint[0], g.tint[1]);
+  GENERATORS[`wear_${key}`] = () => makeWear(g.wear);
+}
+
+// Worn, dry strip where grass meets the track, in the colour of the soil. x = 0 at the track edge, 1 at the outer side; y runs along.
+function makeWear(soilColour) {
+  {
     const W = 128, H = 512, r = mulberry32(97);
     const wander = tileNoise(r, W, H, 2, 14), patch = tileNoise(r, W, H, 9, 30), grit = tileNoise(r, W, H, 40, 120);
     return paint(W, H, (x, y, p) => {
@@ -470,22 +509,26 @@ const GENERATORS = {
       const reach = 0.35 + wander[o] * 0.6;
       const a = (1 - sstep(reach * 0.3, reach, u)) * clamp01(0.5 + (patch[o] - 0.5) * 1.1 + (grit[o] - 0.5) * 0.5) * sstep(1, 0.86, u);
       const soil = sstep(0.22, 0, u) * 0.6, n = (grit[o] - 0.5) * 30 + (r() - 0.5) * 14;
-      p[0] = 132 - 34 * soil + n; p[1] = 118 - 30 * soil + n; p[2] = 80 - 18 * soil + n * 0.7;
+      p[0] = soilColour[0] - 34 * soil + n; p[1] = soilColour[1] - 30 * soil + n; p[2] = soilColour[2] - 18 * soil + n * 0.7;
       p[3] = 255 * clamp01(a * 0.82);
     });
-  },
-  // Large-scale colour variation laid over all grass: drier, yellower patches and darker lush ones.
-  tint() {
+  }
+}
+
+// Large-scale colour variation laid over all the ground: drier, paler patches (dry) and darker, lusher ones (lush).
+// Where the patches are is the same for every kind of ground; only their colours differ.
+function makeTint(lush, dry) {
+  {
     const S = 256, r = mulberry32(109);
     const a = tileNoise(r, S, S, 4), b = tileNoise(r, S, S, 9), c = tileNoise(r, S, S, 22);
     return paint(S, S, (x, y, p) => {
       const o = y * S + x, t = clamp01(0.5 + (a[o] - 0.5) * 1.25 + (b[o] - 0.5) * 0.7 + (c[o] - 0.5) * 0.3);
       const k = sstep(0.44, 0.56, t);                                   // 0 = lush side, 1 = dry side
-      p[0] = 44 + (142 - 44) * k; p[1] = 70 + (136 - 70) * k; p[2] = 30 + (80 - 30) * k;
+      p[0] = lush[0] + (dry[0] - lush[0]) * k; p[1] = lush[1] + (dry[1] - lush[1]) * k; p[2] = lush[2] + (dry[2] - lush[2]) * k;
       p[3] = 255 * (t > 0.5 ? sstep(0.56, 0.9, t) * 0.3 : sstep(0.44, 0.12, t) * 0.26);
     });
   }
-};
+}
 
 /** Grass from above: a patchy base colour with tens of thousands of short blade strokes drawn over it. */
 function makeGrass() {
@@ -540,24 +583,105 @@ function makeGrass() {
 }
 
 /**
- * Trees: an atlas of four kinds (rows) by TREE_VARIANTS individuals (columns), each in a square
- * cell with its trunk at the bottom middle. `width` is how much of the cell's width a kind fills,
- * which is also its width against its height; `tall` scales the height asked for.
+ * Ground of another kind than green grass: dry grass, or sand or dirt (cfg.sand) on which grass
+ * grows only in tufts, over cfg.cover of it. Made the way the grass is: a base colour, then blades.
+ */
+function makeGround(cfg) {
+  const S = 1024, r = mulberry32(cfg.seed), { dark: DARK, mid: MID, dry: DRY, sand } = cfg;
+  const g1 = tileNoise(r, S, S, 5), g2 = tileNoise(r, S, S, 17), g3 = tileNoise(r, S, S, 64), g4 = tileNoise(r, S, S, 9);
+  const grain = tileNoise(r, S, S, 190), ripple = tileNoise(r, S, S, 7, 80), g5 = tileNoise(r, S, S, 36);
+  // how much grass there is at a texel: all of it without sand, otherwise tussocks a hand to a stride across
+  // adding up to cfg.cover (small ones, so that the picture can repeat every few metres without showing it)
+  const coverAt = o => (sand ? sstep(1 - cfg.cover - 0.2, 1 - cfg.cover + 0.2, clamp01(0.5 + (g5[o] - 0.5) * 1.25 + (g2[o] - 0.5) * 0.45 + (g3[o] - 0.5) * 0.55)) : 1);
+  const grassAt = (o, out) => {
+    const t = clamp01(0.5 + (g1[o] - 0.5) * 0.18 + (g2[o] - 0.5) * 0.75), dry = sstep(0.5, 0.9, g4[o] * 0.35 + g3[o] * 0.65 + (t - 0.5) * 0.5);
+    for (let k = 0; k < 3; k++) {
+      const green = DARK[k] + (MID[k] - DARK[k]) * sstep(0.1, 0.75, t);
+      out[k] = (green + (DRY[k] - green) * dry) * (0.88 + (g3[o] - 0.5) * 0.36);
+    }
+    return out;
+  };
+  const tmp = [0, 0, 0];
+  const baseAt = (o, out) => {
+    grassAt(o, out);
+    if (!sand) return out;
+    // sand: fine grain, faint wind ripples, a little darker where plants hold it together
+    const c = coverAt(o), v = 0.94 + (grain[o] - 0.5) * 0.2 + (ripple[o] - 0.5) * 0.07 + (g1[o] - 0.5) * 0.06 - c * 0.07;
+    for (let k = 0; k < 3; k++) out[k] = sand[k] * v + (out[k] - sand[k] * v) * c * 0.4;
+    return out;
+  };
+  const base = paint(S, S, (x, y, p) => {
+    baseAt(y * S + x, tmp);
+    const n = 0.92 + r() * 0.16;
+    p[0] = tmp[0] * n; p[1] = tmp[1] * n; p[2] = tmp[2] * n;
+  });
+  if (typeof document === 'undefined') return base;
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.putImageData(new ImageData(base.data, S, S), 0, 0);
+  ctx.lineCap = 'round';
+  const lean = r() * Math.PI, to = cfg.strawTo;
+  const blade = (x, y, ang, len, o) => {
+    const dx = Math.cos(ang) * len, dy = Math.sin(ang) * len;
+    grassAt(o, tmp);
+    const light = 0.66 + r() * 0.7, straw = r() < cfg.straw ? 0.4 + r() * 0.6 : 0;
+    const cr = tmp[0] * light + (to[0] - tmp[0]) * straw, cg = tmp[1] * light + (to[1] - tmp[1]) * straw, cb = tmp[2] * light + (to[2] - tmp[2]) * straw;
+    ctx.strokeStyle = `rgba(${Math.round(Math.min(255, cr))},${Math.round(Math.min(255, cg))},${Math.round(Math.min(255, cb))},${(0.5 + r() * 0.45).toFixed(2)})`;
+    ctx.lineWidth = 0.9 + r() * 1.1;
+    // repeat strokes that cross an edge on the opposite side, so the tile stays seamless
+    const xs = [0], ys = [0];
+    if (x < 16) xs.push(S); else if (x > S - 16) xs.push(-S);
+    if (y < 16) ys.push(S); else if (y > S - 16) ys.push(-S);
+    for (const ox of xs) for (const oy of ys) { ctx.beginPath(); ctx.moveTo(x + ox, y + oy); ctx.lineTo(x + ox + dx, y + oy + dy); ctx.stroke(); }
+  };
+  if (!sand) {
+    for (let k = 0; k < cfg.blades; k++) {
+      const x = r() * S, y = r() * S;
+      blade(x, y, lean + (r() - 0.5) * (r() < 0.3 ? Math.PI * 2 : 1.5), 4 + r() * 9, (Math.floor(y) % S) * S + (Math.floor(x) % S));
+    }
+  } else {
+    // on sand the grass stands in tufts: a handful of blades spreading from one root
+    for (let k = 0, tufts = Math.round(cfg.blades / 7 / Math.max(0.05, cfg.cover)); k < tufts; k++) {
+      const x = r() * S, y = r() * S, o = (Math.floor(y) % S) * S + (Math.floor(x) % S);
+      if (r() > coverAt(o)) continue;
+      for (let j = 0, n = 4 + Math.floor(r() * 7); j < n; j++) blade(x + (r() - 0.5) * 3, y + (r() - 0.5) * 3, r() * Math.PI * 2, 3 + r() * 6, o);
+    }
+  }
+  const data = ctx.getImageData(0, 0, S, S).data;
+  for (let i = 0; i < data.length; i += 4) {
+    const q = r(), n = (r() - 0.5) * 12;
+    // odd grains: dark ones (and small stones on dirt), bright ones
+    const speck = sand ? (q < (cfg.pebbles ? 0.012 : 0.006) ? 0.74 : q > 0.994 ? 1.1 : 1) : (q < 0.004 ? 0.6 : 1);
+    data[i] = (data[i] + n) * speck; data[i + 1] = (data[i + 1] + n) * speck; data[i + 2] = (data[i + 2] + n * 0.6) * speck; data[i + 3] = 255;
+  }
+  return { w: S, h: S, data };
+}
+
+/**
+ * Trees: pictures ("atlases") of several kinds (rows) by TREE_VARIANTS individuals (columns), each
+ * in a square cell with its trunk at the bottom middle. `width` is how much of the cell's width a
+ * kind fills; `top` how much of its height is left empty above it (so width / (1 - top) is its width
+ * against its height); `tall` scales the height asked for; `atlas` names the picture (and material)
+ * it is in: 'tree', or 'treeAu' for the Western Australian ones (flora.js).
  */
 export const TREE_SHAPES = {
   broadleaf: { row: 0, width: 0.92, tall: 1 },
   conifer:   { row: 1, width: 0.5,  tall: 1.25 },
   birch:     { row: 2, width: 0.6,  tall: 1.05 },
-  poplar:    { row: 3, width: 0.32, tall: 1.45 }
+  poplar:    { row: 3, width: 0.32, tall: 1.45 },
+  ...AU_SHAPES
 };
+export const TREE_ATLASES = { tree: 4, treeAu: AU_ROWS };      // rows in each
 export const TREE_VARIANTS = 4;
 export const TREE_CELL = 512;          // pixels per tree: about 2 cm of a ten-metre tree each
 
-/** Where one tree is in the texture: { u0, u1, v0 (top), v1 (bottom), aspect (width / height) }. */
+/** Where one tree is: { atlas, u0, u1, v0 (top), v1 (bottom), aspect (width / height) }. */
 export function treeCell(type, variant) {
   const t = TREE_SHAPES[type] || TREE_SHAPES.broadleaf, c = ((variant % TREE_VARIANTS) + TREE_VARIANTS) % TREE_VARIANTS;
-  const mid = (c + 0.5) / TREE_VARIANTS, half = t.width / 2 / TREE_VARIANTS, H = TREE_CELL * 4;
-  return { u0: mid - half, u1: mid + half, v0: (t.row * TREE_CELL + 5) / H, v1: ((t.row + 1) * TREE_CELL - 3) / H, aspect: t.width };
+  const atlas = t.atlas || 'tree', top = t.top || 0;
+  const mid = (c + 0.5) / TREE_VARIANTS, half = t.width / 2 / TREE_VARIANTS, H = TREE_CELL * TREE_ATLASES[atlas];
+  return { atlas, u0: mid - half, u1: mid + half, v0: ((t.row + top) * TREE_CELL + 5) / H, v1: ((t.row + 1) * TREE_CELL - 3) / H, aspect: t.width / (1 - top) };
 }
 
 /**
@@ -579,6 +703,7 @@ function makeTree() {
     poplar:    { dark: [26, 52, 20], light: [126, 164, 78], bark: [94, 82, 64] }
   };
   for (const [type, shape] of Object.entries(TREE_SHAPES)) {
+    if (shape.atlas) continue;                 // painted in a picture of its own
     for (let col = 0; col < TREE_VARIANTS; col++) {
       const X0 = col * C, Y0 = shape.row * C, half = C * shape.width / 2, { dark, light, bark } = PAL[type];
       const tint = [0.9 + 0.2 * r(), 0.93 + 0.14 * r(), 0.85 + 0.3 * r()];

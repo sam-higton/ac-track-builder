@@ -2,7 +2,7 @@
 // the editor (editor2d.js), profile strip (profile.js) and 3D preview (view3d.js) all read from it.
 
 import { newProject, normalize, serialize, parseProject, projectSlug, slugify, scaleLayout, scaleHeights, nodeRange, CAR_PRESETS,
-  AREA_KINDS, BARRIER_TYPES, ITEM_KINDS, TREE_TYPES, TREE_DEFAULTS, ROAD_SURFACES, ROAD_DEFAULTS, MAX_LAYOUTS, copyLayout } from './model.js';
+  AREA_KINDS, BARRIER_TYPES, ITEM_KINDS, TREE_TYPES, GROUND_TYPES, TREE_DEFAULTS, ROAD_SURFACES, ROAD_DEFAULTS, MAX_LAYOUTS, copyLayout } from './model.js';
 import { otherLayouts, derivedLayout } from './roads.js';
 import { treeEstimate, treeSpacing, MAX_TREES } from './trees.js';
 import { lineInfo } from './line.js';
@@ -760,7 +760,7 @@ class App {
     });
 
     // the lists of kinds come from the model, so the names are the same everywhere
-    const lists = { area: AREA_KINDS, barrier: BARRIER_TYPES, item: KIND_LABELS.item[1], tree: TREE_TYPES, road: ROAD_SURFACES, kerb: KERB_TYPES, kerbSide: { left: 'Left', right: 'Right' } };
+    const lists = { area: AREA_KINDS, barrier: BARRIER_TYPES, item: KIND_LABELS.item[1], tree: TREE_TYPES, ground: GROUND_TYPES, road: ROAD_SURFACES, kerb: KERB_TYPES, kerbSide: { left: 'Left', right: 'Right' } };
     $('#layoutPick').addEventListener('change', e => { this.setLayout(parseInt(e.target.value, 10)); e.target.blur(); });
     for (const s of $$('select[data-options]')) for (const [k, label] of Object.entries(lists[s.dataset.options])) s.append(el('option', { value: k, text: label }));
 

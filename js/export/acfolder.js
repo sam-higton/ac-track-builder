@@ -3,7 +3,7 @@
 import { writeKn5 } from './kn5.js';
 import { writeGlb } from './glb.js';
 import { ddsFromPixels, ddsDxt5 } from './dds.js';
-import { getTexture, MATERIALS, canvasToPng } from '../textures.js';
+import { getTexture, texOf, GROUND_STYLES, MATERIALS, canvasToPng } from '../textures.js';
 import { projectSlug, VERSION, layoutSlugs, layoutView } from '../model.js';
 import { buildScene, deriveTrack } from '../build.js';
 import { pathAt, sampleAt } from '../spline.js';
@@ -22,11 +22,12 @@ export function kn5Meshes(scene) {
   return [...meshes.filter(m => !m.alpha), ...meshes.filter(m => m.alpha)];
 }
 
-function kn5Material(key) {
+function kn5Material(key, scene) {
   const m = MATERIALS[key], s = m.shade || {};
   const props = [['ksAmbient', s.ambient ?? 0.35], ['ksDiffuse', s.diffuse ?? 0.4], ['ksSpecular', s.specular ?? 0.05],
     ['ksSpecularEXP', s.specExp ?? 15], ['ksEmissive', 0], ['ksAlphaRef', m.cutout ? 0.5 : m.blend ? 0.3 : 0]];
-  const out = { name: `tb_${key}`, texture: m.tex ? `tb_${m.tex}.dds` : null, props };
+  // the materials keep their names whatever the ground is; only the picture differs (scene.skin)
+  const out = { name: `tb_${key}`, texture: m.tex ? `tb_${texOf(scene, m.tex)}.dds` : null, props };
   // the game drives the "alpha" value of the materials named in data\groove.ini as the track rubbers in
   if (m.alpha) { out.shader = 'ksPerPixelAlpha'; out.blend = 1; out.depth = 1; props.push(['alpha', 1]); }
   // as Kunos' tracks set theirs up: see-through things blend, cut-outs are alpha tested
@@ -36,21 +37,21 @@ function kn5Material(key) {
 }
 
 // Textures never change, so each is made into a .dds once (an export of several layouts uses them again
-// and again). The tree picture is big and only ever cut out, so it is stored compressed.
+// and again). The pictures of trees are big and only ever cut out, so they are stored compressed.
 const ddsCache = new Map();
 function ddsOf(name) {
-  if (!ddsCache.has(name)) ddsCache.set(name, name === 'tree' ? ddsDxt5(getTexture(name), { cutout: true }) : ddsFromPixels(getTexture(name)));
+  if (!ddsCache.has(name)) ddsCache.set(name, name === 'tree' || name === 'treeAu' ? ddsDxt5(getTexture(name), { cutout: true }) : ddsFromPixels(getTexture(name)));
   return ddsCache.get(name);
 }
 
 export function sceneToKn5(scene, root, info) {
   const meshes = kn5Meshes(scene);
   const keys = [...new Set(meshes.map(m => m.mat))];
-  const texNames = [...new Set(keys.map(k => MATERIALS[k].tex).filter(Boolean))];
+  const texNames = [...new Set(keys.map(k => MATERIALS[k].tex).filter(Boolean).map(n => texOf(scene, n)))];
   return writeKn5({
     root,
     textures: texNames.map(n => ({ name: `tb_${n}.dds`, data: ddsOf(n) })),
-    materials: keys.map(kn5Material),
+    materials: keys.map(k => kn5Material(k, scene)),
     meshes: meshes.map(m => ({ name: m.name, material: keys.indexOf(m.mat), pos: m.pos, nrm: m.nrm, uv: m.uv, idx: m.idx,
       shadows: m.shadows, renderable: !m.collision, transparent: !!MATERIALS[m.mat].blend })),
     dummies: scene.dummies
@@ -97,7 +98,9 @@ function grooveIni(scene) {
 /** extension\ext_config.ini: read by Custom Shaders Patch only. Asks it to grow 3D grass on the grass meshes. */
 function extConfig(project, used) {
   const out = ['; Written by AC Track Builder. Only Custom Shaders Patch reads this file; Assetto Corsa itself ignores it.'];
-  if (project.terrain.grassFx && used.has('grass')) {
+  // (nothing grows on bare sand or dirt)
+  const bare = (GROUND_STYLES[project.terrain.ground] || {}).bare;
+  if (project.terrain.grassFx && used.has('grass') && !bare) {
     out.push('', '[GRASS_FX]', 'GRASS_MATERIALS = tb_grass',
       `OCCLUDING_MATERIALS = ${['asphalt', 'pit', 'kerb', 'sausage', 'runoff', 'gravel', 'concrete'].filter(k => used.has(k)).map(k => `tb_${k}`).join(', ')}`);
     if (used.has('wear')) out.push('OCCLUDING_MATERIALS_ALPHA = tb_wear');
@@ -302,12 +305,13 @@ export async function sceneToGlb(project, scene) {
   // Collision-only walls get a material of their own, so they are easy to pick out (and hide) in Blender.
   const keyOf = m => (m.collision ? 'collision' : m.mat);
   const keys = [...new Set(scene.meshes.map(keyOf))];
-  const texNames = [...new Set(keys.filter(k => k !== 'collision').map(k => MATERIALS[k].tex).filter(Boolean))];
+  const texFor = k => (MATERIALS[k].tex ? texOf(scene, MATERIALS[k].tex) : null);
+  const texNames = [...new Set(keys.filter(k => k !== 'collision').map(texFor).filter(Boolean))];
   const images = [];
   for (const n of texNames) images.push({ name: `tb_${n}`, mime: 'image/png', data: await canvasToPng(getTexture(n)) });
   const materials = keys.map(k => (k === 'collision'
     ? { name: 'tb_collision', color: [255, 60, 200], opacity: 0.25 }
-    : { name: `tb_${k}`, color: MATERIALS[k].color, image: MATERIALS[k].tex ? texNames.indexOf(MATERIALS[k].tex) : null,
+    : { name: `tb_${k}`, color: MATERIALS[k].color, image: MATERIALS[k].tex ? texNames.indexOf(texFor(k)) : null,
       blend: !!(MATERIALS[k].alpha || MATERIALS[k].blend), cutout: !!MATERIALS[k].cutout }));
   const meshes = scene.meshes.map(m => ({ name: m.name, material: keys.indexOf(keyOf(m)), pos: m.pos, nrm: m.nrm, uv: m.uv, idx: m.idx }));
 

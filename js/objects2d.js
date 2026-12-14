@@ -10,7 +10,8 @@ import { pointInPoly } from './areas.js';
 const HIT = 9;                 // pixels
 const ACCENT = '#ffb300', DRAFT = '#4ea1ff';
 const AREA_FILL = { tarmac: 'rgba(134,138,148,0.62)', gravel: 'rgba(206,186,136,0.62)', trees: 'rgba(52,104,58,0.34)' };
-const TREE_DOT = { broadleaf: '#4f9a4a', conifer: '#1f6b4a', birch: '#9cc46a', poplar: '#3f8f6e' };
+const TREE_DOT = { broadleaf: '#4f9a4a', conifer: '#1f6b4a', birch: '#9cc46a', poplar: '#3f8f6e',
+  jarrah: '#5f7f3f', whitegum: '#8aa86a', paperbark: '#3f7350', sheoak: '#6f8f7c', banksia: '#77902f', grasstree: '#a8c048', scrub: '#98a070', christmas: '#e09a2a' };
 const BARRIER_STYLE = {
   armco:    { color: 'rgba(225,228,232,0.9)', width: 1.5, dash: [] },
   concrete: { color: 'rgba(244,244,238,0.95)', width: 3, dash: [] },

@@ -58,12 +58,13 @@ js/line.js, line2d.js       racing line, speed model, rubber amount; the Racing 
 js/trees.js, scenery.js     scattering trees in an area; scenery items, buildings, planting
 js/areas.js, barriers.js, roads.js   painted ground, barriers, service roads and other layouts
 js/field.js, ground.js, terrain.js   distance to paving, ground height, terrain mesh
-js/textures.js              MATERIALS and every procedural texture
+js/textures.js              MATERIALS and every procedural texture; GROUND_STYLES (kinds of ground)
+js/flora.js                 the Western Australian trees: their shapes and the picture of them
 js/editor2d.js, objects2d.js, draw2d.js, profile.js, view3d.js   the views
 js/export/                  kn5.js, dds.js, ai.js, glb.js, acfolder.js (the track folder's files)
 js/io.js, geo.js, zip.js, car.js, mesh.js, sample.js
 electron/main.js, preload.js   the desktop shell: files, dialogs, export to a folder, close prompt
-tests/tests.html, tests.js  in-browser checks (47 at present)
+tests/tests.html, tests.js  in-browser checks (48 at present)
 tools/serve.ps1             static server for the browser build and the tests (port 8765)
 tools/kn5-dump.ps1, ai-dump.ps1   independent readers of what the exporter writes (-Check)
 tools/cdp.ps1               run JavaScript in, or screenshot, the desktop app over a debug port
@@ -90,7 +91,20 @@ How it hangs together:
 - Mesh names decide physics in the game: `<digit><KEY>…`. The game's own keys in use are `ROAD`,
   `KERB`, `GRASS`, `SAND`, `WALL`; the app defines `PITLANE`, `RUNOFF`, `DIRT` and `PAINT` in
   `data\surfaces.ini` (`SURFACES` in acfolder.js). Anything else is visual only.
-- Project format version is **6** (`VERSION` in model.js). A newer file is refused on load.
+- Project format version is **7** (`VERSION` in model.js). A newer file is refused on load.
+- Textures are painted the first time something asks for them (`getTexture`), and the 3D view
+  uploads one when a scene first uses it (`View3D.texture`). Nothing may loop over
+  `textureNames()` at start-up: the rarely used ones are big.
+- The ground's look (`terrain.ground`) changes no mesh and no material: `scene.skin` maps the
+  texture names `grass`, `tint`, `wear` to other pictures (`groundSkin`), and whoever turns a
+  material into a picture goes through `texOf(scene, name)` (the 3D view, the kn5 and the glb).
+  The tint and wear pictures have the same alpha for every ground, because `tintOverlay` cuts its
+  mesh by the plain `tint` picture's alpha.
+- Trees are in two pictures, each with a material and a mesh builder of the same name
+  (`TREE_ATLASES`: `tree`, `treeAu`). A kind's `TREE_SHAPES` entry says which (`atlas`), how much
+  of its square is empty above it (`top`) and what a car hits (`solid`). `treeCell` returns the
+  atlas with the UVs. A new picture of trees also needs its name in `ddsOf` (acfolder.js), or it
+  is stored uncompressed.
 
 ## Adding a feature
 
@@ -210,6 +224,11 @@ Testing
 - Compare floats with a tolerance (`1 - 0.85` is not `0.15`).
 - Keep a comparison tree for tree under `MAX_TREES` (30,000), or the even wood is thinned too
   and the numbers mean nothing.
+- A drawing of a tree that stops short of the top of its part of the picture makes that kind
+  shorter than its `tall` says. The first drawing of each Australian kind is made to reach the
+  top, and the tree test measures it; a new kind's painter has to do the same.
+- To look at a texture, put a throwaway page in `tests\` that imports `getTexture` and draws it
+  on a canvas, open it through the server, and delete it afterwards.
 - Closing the desktop test instance with `window.host.closeWindow()` works only when nothing is
   unsaved; otherwise the native "save changes?" prompt blocks it. Then stop **your own** process
   by the pid `Start-Process -PassThru` gave you, after checking its path is the build's.

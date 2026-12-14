@@ -6,7 +6,7 @@ import { MeshBuilder } from './mesh.js';
 import { GARAGE } from './track.js';
 import { ITEM_KINDS, itemFootprint } from './model.js';
 import { tyreStack, hayBale, TYRE_R, BALE } from './barriers.js';
-import { treeCell, BAY, STOREY, SIGN_UV } from './textures.js';
+import { treeCell, TREE_SHAPES, TREE_ATLASES, BAY, STOREY, SIGN_UV } from './textures.js';
 import { treeAt, scatterTrees, MAX_TREES } from './trees.js';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -33,7 +33,8 @@ function newSet() {
   const set = {};
   for (const k of ['wall', 'clad', 'dark', 'roof', 'seats', 'paint', 'floor', 'tyres', 'hay', 'tree', 'hit',
     'office', 'brick', 'glass', 'signs', 'yellow', 'lattice']) set[k] = new MeshBuilder();
-  set.tree.nrm = [];           // trees are lit as if every leaf faced the sky
+  // one builder per picture of trees; trees are lit as if every leaf faced the sky
+  for (const k of Object.keys(TREE_ATLASES)) { set[k] = new MeshBuilder(); set[k].nrm = []; }
   return set;
 }
 
@@ -54,7 +55,7 @@ function finish(set) {
     ...set.paint.build('paintwork', 'paint', { shadows: true, maxTris: 3000 }),
     ...set.tyres.build('tyre_stacks', 'tyres', { shadows: true, maxTris: 6000 }),
     ...set.hay.build('hay_stacks', 'hay', { shadows: true, maxTris: 6000 }),
-    ...set.tree.build('trees', 'tree', { shadows: true, maxTris: 6000 }),
+    ...Object.keys(TREE_ATLASES).flatMap(k => set[k].build(k === 'tree' ? 'trees' : `trees_${k}`, k, { shadows: true, maxTris: 6000 })),
     ...set.hit.build('1WALL_scenery_hit', 'wall', { physical: true, collision: true, maxTris: 3000 })
   ];
 }
@@ -222,13 +223,14 @@ function marshalPost(set, item, ground) {
 /**
  * One tree: pictures of it crossed through its trunk, each seen from both sides. `t` is what trees.js
  * says about it ({ x, z, type, h, wide, variant, flip, turn }). A `full` one (not far from the track) gets
- * three pictures instead of two, so it keeps its bulk from every side; a `solid` one a trunk that can be hit.
+ * three pictures instead of two, so it keeps its bulk from every side; a `solid` one a trunk that can be hit
+ * (a grass tree a short one; a bush none: it is driven through).
  * Its light comes as it would on a round crown: each edge is lit as if it faced outwards and up, so
  * the side of the tree towards the sun is the bright one.
  */
 const TREE_LEAN = 0.75, TREE_NL = Math.hypot(TREE_LEAN, 1);
 function plantTree(set, t, ground, solid, full = solid) {
-  const mb = set.tree, y = ground.at(t.x, t.z) - 0.2, c = treeCell(t.type, t.variant);
+  const c = treeCell(t.type, t.variant), mb = set[c.atlas], y = ground.at(t.x, t.z) - 0.2;
   const half = t.h * c.aspect * t.wide / 2, u0 = t.flip ? c.u1 : c.u0, u1 = t.flip ? c.u0 : c.u1, planes = full ? 3 : 2;
   for (let q = 0; q < planes; q++) {
     const ang = t.turn + q * Math.PI / planes, dx = Math.cos(ang), dz = Math.sin(ang), cx = dx * half, cz = dz * half;
@@ -238,7 +240,8 @@ function plantTree(set, t, ground, solid, full = solid) {
     mb.nrm.push(-nx, ny, -nz, nx, ny, nz, nx, ny, nz, -nx, ny, -nz);
     mb.tri(a, a + 1, a + 2); mb.tri(a, a + 2, a + 3); mb.tri(a, a + 2, a + 1); mb.tri(a, a + 3, a + 2);        // seen from both sides
   }
-  if (solid) set.hit.box([t.x, y + 1.4, t.z], 0.22, 1.6, 0.22, [1, 0, 0], UP, [0, 0, 1]);
+  const trunk = TREE_SHAPES[t.type] && TREE_SHAPES[t.type].solid;              // half the height of what a car hits
+  if (solid && trunk !== 0) set.hit.box([t.x, y + (trunk ? trunk - 0.1 : 1.4), t.z], 0.22, trunk || 1.6, 0.22, [1, 0, 0], UP, [0, 0, 1]);
 }
 
 /** A single tree placed by hand (projects from before there were areas of trees). */

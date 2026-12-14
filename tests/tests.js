@@ -1,9 +1,9 @@
 // In-browser tests. Serve the project folder (tools\serve.ps1) and open /tests/tests.html.
 
 import { buildPath, interpolateNodes, projectToPath, pathAt, sampleAt, signedArea } from '../js/spline.js';
-import { newProject, normalize, serialize, parseProject, slugify, scaleLayout, scaleHeights, nodeRange, makeItem, itemFootprint, ITEM_KINDS, BARRIER_TYPES, TREE_TYPES, TREE_DEFAULTS, paintedAreas, layoutView, copyLayout, layoutSlugs, MAX_LAYOUTS } from '../js/model.js';
+import { newProject, normalize, serialize, parseProject, slugify, scaleLayout, scaleHeights, nodeRange, makeItem, itemFootprint, ITEM_KINDS, BARRIER_TYPES, TREE_TYPES, GROUND_TYPES, TREE_DEFAULTS, paintedAreas, layoutView, copyLayout, layoutSlugs, MAX_LAYOUTS } from '../js/model.js';
 import { roadLine, serviceAreas, otherLayouts, gateRuns } from '../js/roads.js';
-import { TREE_KINDS, MAX_TREES, treeSpacing, treeEstimate, scatterTrees, edgeShare, EDGE_BAND, EDGE_FADE, EDGE_CORE } from '../js/trees.js';
+import { TREE_KINDS, TREE_MIXES, MAX_TREES, treeSpacing, treeEstimate, scatterTrees, edgeShare, EDGE_BAND, EDGE_FADE, EDGE_CORE } from '../js/trees.js';
 import { KERB_TYPES, KERB_KEYS, KERB_PROFILE, SAUSAGE, kerbRange, kerbFromRange, reverseKerbs, kerbHeight, profileHeight, MAX_KERBS } from '../js/kerbs.js';
 import { View3D } from '../js/view3d.js';
 import { readAi, writeAi, buildGrid, fastLane, pitLane, heightSampler } from '../js/export/ai.js';
@@ -18,7 +18,7 @@ import { ddsFromPixels, readDds, ddsDxt5, readDxt5 } from '../js/export/dds.js';
 import { racingLine, lineSpeeds, lineInfo, rubberAmount, LINE_EDGE_CLEAR } from '../js/line.js';
 import { armcoRun, armcoRails, armcoTop, armcoFoot } from '../js/road.js';
 import { MeshBuilder } from '../js/mesh.js';
-import { getTexture, textureNames, grooveV, grooveMarkU, GROOVE_BAND_U, GROOVE_MARKS, MATERIALS, TREE_SHAPES, TREE_VARIANTS, TREE_CELL, treeCell } from '../js/textures.js';
+import { getTexture, textureNames, grooveV, grooveMarkU, GROOVE_BAND_U, GROOVE_MARKS, MATERIALS, TREE_SHAPES, TREE_ATLASES, TREE_VARIANTS, TREE_CELL, treeCell, GROUND_STYLES, groundSkin, texOf, alphaAt } from '../js/textures.js';
 import { pointInPoly, triangulate, areaIndex } from '../js/areas.js';
 import { barrierLine, simplifyLine, BARRIER_HEIGHT } from '../js/barriers.js';
 import { GARAGE } from '../js/track.js';
@@ -241,13 +241,13 @@ await test('model: save and load round trip, slugs', () => {
   let threw = false; try { parseProject('{"format":"other"}'); } catch (e) { threw = true; }
   assert(threw, 'foreign file accepted');
   // version 1 files stored barriers at twice the height they are drawn at now
-  assert(q.version === 6 && JSON.parse(serialize(p)).version === 6, 'saved version');
+  assert(q.version === 7 && JSON.parse(serialize(p)).version === 7, 'saved version');
   const old = parseProject(JSON.stringify({ format: 'ac-track-builder', version: 1, extras: { barrierHeight: 1.1 } }));
-  assert(old.version === 6 && old.extras.barrierHeight === 0.55, `version 1 barrier of 1.1 m became ${old.extras.barrierHeight}`);
+  assert(old.version === 7 && old.extras.barrierHeight === 0.55, `version 1 barrier of 1.1 m became ${old.extras.barrierHeight}`);
   assert(parseProject(JSON.stringify({ format: 'ac-track-builder', version: 1, extras: {} })).extras.barrierHeight === 0.55, 'version 1 without a height');
   assert(parseProject(JSON.stringify({ format: 'ac-track-builder', version: 2, extras: { barrierHeight: 1.1 } })).extras.barrierHeight === 1.1, 'version 2 height kept');
   assert(parseProject(serialize(old)).extras.barrierHeight === 0.55, 'halved once only');
-  threw = false; try { parseProject(JSON.stringify({ format: 'ac-track-builder', version: 7 })); } catch (e) { threw = true; }
+  threw = false; try { parseProject(JSON.stringify({ format: 'ac-track-builder', version: 8 })); } catch (e) { threw = true; }
   assert(threw, 'a newer file was accepted');
   // a file from before areas, barriers and scenery existed opens with none, garages on and pit barriers like the track's
   assert(old.areas.length === 0 && old.barriers.length === 0 && old.items.length === 0 && old.pit.garages === true && old.pit.wall === 'auto'
@@ -501,10 +501,13 @@ await test('textures: sizes, alpha only where meant, dds keeps straight alpha', 
     assert(t.data.length === t.w * t.h * 4 && (t.w & (t.w - 1)) === 0 && (t.h & (t.h - 1)) === 0, `${name}: size ${t.w}x${t.h}`);
     let lo = 255, hi = 0;
     for (let i = 3; i < t.data.length; i += 4) { lo = Math.min(lo, t.data[i]); hi = Math.max(hi, t.data[i]); }
-    const alpha = ['groove', 'wear', 'tint'].includes(name), cut = ['fence', 'tree', 'lattice'].includes(name);       // decals fade; cut-outs are there or not
+    const alpha = name === 'groove' || /^(wear|tint)(_|$)/.test(name), cut = ['fence', 'tree', 'treeAu', 'lattice'].includes(name);       // decals fade; cut-outs are there or not
     assert(alpha ? (lo === 0 && hi > 60 && hi < 255) : cut ? (lo === 0 && hi === 255) : lo === 255, `${name}: alpha range ${lo}..${hi}`);
-    assert(Object.values(MATERIALS).some(m => m.tex === name), `${name}: no material uses this texture`);
+    // every picture is some material's, or stands in for one on ground of another kind
+    const skinned = Object.keys(GROUND_STYLES).some(g => Object.values(groundSkin(g)).includes(name));
+    assert(Object.values(MATERIALS).some(m => m.tex === name) || skinned, `${name}: no material uses this texture`);
   }
+  assert(MATERIALS.treeAu.cutout && MATERIALS.treeAu.tex === 'treeAu', 'the Australian trees are cut out too');
   for (const [key, m] of Object.entries(MATERIALS)) assert(!m.tex || textureNames().includes(m.tex), `material ${key} wants a texture that does not exist`);
   assert(MATERIALS.tree.cutout && MATERIALS.fence.blend && !MATERIALS.fence.alpha, 'trees are cut out, fences are seen through');
   const g = getTexture('groove'), d = readDds(ddsFromPixels(g));
@@ -1347,7 +1350,10 @@ await test('trees: an area is filled by its density, in kinds, each tree a littl
   assert(n.areas[0].density === 100 && n.areas[0].tree === 'mixed' && n.areas[0].height === 3, `limits ${JSON.stringify({ ...n.areas[0], points: 0 })}`);
   assert(n.areas[1].density === TREE_DEFAULTS.density && n.areas[1].tree === TREE_DEFAULTS.tree && n.areas[1].height === TREE_DEFAULTS.height, 'defaults');
   assert(n.areas[2].density === undefined && paintedAreas(n).length === 1, 'gravel is not given trees, and trees are not painted ground');
-  assert(Object.keys(TREE_TYPES).join() === ['mixed', ...TREE_KINDS].join() && TREE_KINDS.length >= 4, 'the kinds on offer');
+  assert(Object.keys(TREE_TYPES).sort().join() === [...TREE_MIXES, ...TREE_KINDS].sort().join() && TREE_KINDS.length === 12 && TREE_MIXES.join() === 'mixed,bush', 'the kinds on offer');
+  const EU = TREE_KINDS.filter(k => !TREE_SHAPES[k].atlas), AU = TREE_KINDS.filter(k => TREE_SHAPES[k].atlas === 'treeAu');
+  assert(EU.join() === 'broadleaf,conifer,birch,poplar' && AU.join() === 'jarrah,whitegum,paperbark,sheoak,banksia,grasstree,scrub,christmas', `kinds ${EU} / ${AU}`);
+  assert(normalize({ areas: [{ kind: 'trees', points: wood(1).points, tree: 'banksia' }] }).areas[0].tree === 'banksia' && normalize({ areas: [{ kind: 'trees', points: wood(1).points, tree: 'bush' }] }).areas[0].tree === 'bush', 'Australian kinds are kept');
 
   // density: twice the figure, twice the trees; the spacing shown in the panel is the real one
   const a = build([wood(30, 'mixed')]), b = build([wood(60, 'mixed')]);
@@ -1360,8 +1366,29 @@ await test('trees: an area is filled by its density, in kinds, each tree a littl
 
   // mixed woodland has every kind, in stands; a single kind has only that
   const kinds = Object.fromEntries(Object.entries(a.s.overlay.trees).map(([k, l]) => [k, l.length / 3]));
-  for (const k of TREE_KINDS) assert(kinds[k] > ca * 0.03, `mixed woodland: ${JSON.stringify(kinds)}`);
-  for (const k of TREE_KINDS) { const one = build([wood(12, k)]); assert(Object.keys(one.s.overlay.trees).join() === k, `${k} only: ${Object.keys(one.s.overlay.trees)}`); }
+  for (const k of EU) assert(kinds[k] > ca * 0.03, `mixed woodland: ${JSON.stringify(kinds)}`);
+  assert(Object.keys(kinds).sort().join() === [...EU].sort().join(), `mixed woodland has only its own kinds: ${Object.keys(kinds)}`);
+  const hitTris = s => s.meshes.filter(m => /^1WALL_scenery_hit/.test(m.name)).reduce((t, m) => t + m.idx.length / 3, 0);
+  const noTrees = hitTris(build([]).s), hits = {};
+  for (const k of TREE_KINDS) {
+    const one = build([wood(12, k)]);
+    assert(Object.keys(one.s.overlay.trees).join() === k, `${k} only: ${Object.keys(one.s.overlay.trees)}`);
+    // each kind is in the mesh of its own picture
+    const tm = one.s.meshes.filter(m => /^trees/.test(m.name));
+    assert(tm.length > 0 && tm.every(m => m.mat === (TREE_SHAPES[k].atlas || 'tree') && m.name.startsWith(TREE_SHAPES[k].atlas ? 'trees_treeAu' : 'trees')), `${k}: meshes ${tm.map(m => `${m.name}/${m.mat}`).slice(0, 3)}`);
+    hits[k] = hitTris(one.s) - noTrees;
+  }
+  // a tree by the track can be hit; a grass tree too; a bush is driven through
+  assert(hits.jarrah > 0 && hits.grasstree === hits.jarrah && hits.scrub === 0, `things to hit: ${JSON.stringify(hits)}`);
+  // Perth bushland has all the Western Australian kinds and none of the others; tall gums over low scrub
+  const bush = build([wood(30, 'bush')]), bk = Object.fromEntries(Object.entries(bush.s.overlay.trees).map(([k, l]) => [k, l.length / 3])), cbush = count(bush.s);
+  assert(Object.keys(bk).sort().join() === [...AU].sort().join() && cbush === ca, `bushland: ${JSON.stringify(bk)}, ${cbush} trees against ${ca}`);
+  for (const k of AU) assert(bk[k] > cbush * 0.015, `bushland: ${JSON.stringify(bk)}`);
+  assert(bk.jarrah > bk.whitegum && bk.scrub + bk.grasstree > cbush * 0.25 && bk.banksia > bk.christmas * 3, `bushland mix: ${JSON.stringify(bk)}`);
+  checkMeshes(bush.s);
+  assert(bush.s.meshes.filter(m => /^trees/.test(m.name)).every(m => m.mat === 'treeAu' && !m.physical && m.pos.length / 3 <= 65535), 'bushland meshes');
+  const size = k => TREE_SHAPES[k].tall;
+  assert(size('whitegum') > size('jarrah') && size('jarrah') > size('sheoak') && size('banksia') < 0.7 && size('grasstree') < 0.3 && size('scrub') < 0.2, 'how tall each grows against the height asked for');
 
   // trees keep off the road, behind the barriers round it, and clear of the pit lane
   const clear = Math.max(6, a.p.extras.barrierDist + 2.5);
@@ -1397,26 +1424,44 @@ await test('trees: an area is filled by its density, in kinds, each tree a littl
     assert(cells.size === list.length, `${kind}: two trees in one place`);
   }
   // each look has its own picture in the texture
-  const tex = getTexture('tree'), seen = new Set();
-  const TW = TREE_CELL * 4;
-  assert(tex.w === TW && tex.h === TW && TREE_CELL === 512, `tree texture ${tex.w}x${tex.h}`);
+  const seen = new Set(), TW = TREE_CELL * 4;
+  const texes = Object.fromEntries(Object.keys(TREE_ATLASES).map(k => [k, getTexture(k)]));
+  assert(texes.tree.w === TW && texes.tree.h === TW && TREE_CELL === 512, `tree texture ${texes.tree.w}x${texes.tree.h}`);
+  assert(texes.treeAu.w === TW && texes.treeAu.h === TREE_CELL * 8 && TREE_ATLASES.treeAu === 8 && TREE_ATLASES.tree === 4, `Australian tree texture ${texes.treeAu.w}x${texes.treeAu.h}`);
   for (const kind of TREE_KINDS) for (let v = 0; v < TREE_VARIANTS; v++) {
-    const cell = treeCell(kind, v);
-    assert(cell.u0 >= 0 && cell.u1 <= 1 && cell.v0 >= 0 && cell.v1 <= 1 && cell.u1 > cell.u0 && cell.v1 > cell.v0, `${kind} ${v}: ${JSON.stringify(cell)}`);
-    seen.add(`${Math.floor(cell.u0 * 4)},${Math.floor(cell.v0 * 4)}`);
-    // something is drawn there: a trunk at the foot, leaves in the middle, and clear corners at the top
-    const at = (u, vv) => tex.data[(Math.min(TW - 1, Math.floor(vv * TW)) * TW + Math.floor(u * TW)) * 4 + 3];
+    const cell = treeCell(kind, v), tex = texes[cell.atlas], TH = tex.h, sh = TREE_SHAPES[kind];
+    assert(cell.atlas === (sh.atlas || 'tree') && cell.u0 >= 0 && cell.u1 <= 1 && cell.v0 >= 0 && cell.v1 <= 1 && cell.u1 > cell.u0 && cell.v1 > cell.v0, `${kind} ${v}: ${JSON.stringify(cell)}`);
+    // as wide against its height as the picture of it is
+    near(cell.aspect, ((cell.u1 - cell.u0) * TW) / ((cell.v1 - cell.v0) * TH + 8), 0.001, `${kind}: aspect`);
+    seen.add(`${cell.atlas},${Math.floor(cell.u0 * 4)},${Math.floor(cell.v0 * TH / TREE_CELL)}`);
+    const at = (u, vv) => tex.data[(Math.min(TH - 1, Math.floor(vv * TH)) * TW + Math.floor(u * TW)) * 4 + 3];
     const mid = (cell.u0 + cell.u1) / 2;
-    let solid = 0; for (let k = 1; k < 20; k++) if (at(mid, cell.v0 + (cell.v1 - cell.v0) * k / 20) === 255) solid++;
-    assert(solid >= 12 && at(mid, cell.v1 - 0.004) === 255, `${kind} ${v}: ${solid}/19 solid up the middle, foot ${at(mid, cell.v1 - 0.004)}`);
+    if (!sh.atlas) {
+      // something is drawn there: a trunk at the foot, leaves in the middle
+      let solid = 0; for (let k = 1; k < 20; k++) if (at(mid, cell.v0 + (cell.v1 - cell.v0) * k / 20) === 255) solid++;
+      assert(solid >= 12 && at(mid, cell.v1 - 0.004) === 255, `${kind} ${v}: ${solid}/19 solid up the middle, foot ${at(mid, cell.v1 - 0.004)}`);
+    } else {
+      // (gums fork, bushes stand side by side: not all have something up the middle) a fair share of the picture is
+      // tree, it stands on its foot, it reaches well up its picture (the first of each kind to the top, so the
+      // kind grows as tall as it is said to), and nothing of it lies outside
+      const x0 = Math.floor(cell.u0 * TW), x1 = Math.ceil(cell.u1 * TW), y0 = Math.floor(cell.v0 * TH), y1 = Math.ceil(cell.v1 * TH);
+      let solid = 0, foot = 0, highest = y1, n = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { n++; if (tex.data[(y * TW + x) * 4 + 3] === 255) { solid++; if (y >= y1 - 6) foot++; if (y < highest) highest = y; } }
+      const reach = (y1 - highest) / (y1 - y0);
+      assert(solid / n > 0.08 && solid / n < 0.8 && foot >= 4 && reach > (v === 0 ? 0.86 : 0.55), `${kind} ${v}: ${(100 * solid / n).toFixed(0)}% solid, ${foot} texels at the foot, ${(100 * reach).toFixed(0)}% of the height`);
+      const row = sh.row * TREE_CELL, col = v * TREE_CELL;
+      let outside = 0;
+      for (let y = row; y < row + TREE_CELL; y += 3) for (let x = col; x < col + TREE_CELL; x += 3) if ((x < x0 - 1 || x > x1 || y < y0 - 6) && tex.data[(y * TW + x) * 4 + 3]) outside++;
+      assert(outside === 0, `${kind} ${v}: ${outside} texels drawn outside its part of the picture`);
+    }
   }
   assert(seen.size === TREE_KINDS.length * TREE_VARIANTS, 'two looks share a picture');
   // the drawings of one kind differ from each other
   for (const kind of TREE_KINDS) {
-    const c0 = treeCell(kind, 0), c1 = treeCell(kind, 1);
+    const c0 = treeCell(kind, 0), c1 = treeCell(kind, 1), tex = texes[c0.atlas], TH = tex.h;
     let diff = 0, all = 0;
-    for (let j = 16; j < TREE_CELL - 16; j += 8) for (let i = 8; i < Math.floor((c0.u1 - c0.u0) * TW); i += 8) {
-      const A = (Math.floor(c0.v0 * TW) + j) * TW + Math.floor(c0.u0 * TW) + i, B = (Math.floor(c1.v0 * TW) + j) * TW + Math.floor(c1.u0 * TW) + i;
+    for (let j = 16; j < Math.floor((c0.v1 - c0.v0) * TH) - 8; j += 8) for (let i = 8; i < Math.floor((c0.u1 - c0.u0) * TW); i += 8) {
+      const A = (Math.floor(c0.v0 * TH) + j) * TW + Math.floor(c0.u0 * TW) + i, B = (Math.floor(c1.v0 * TH) + j) * TW + Math.floor(c1.u0 * TW) + i;
       all++; if (tex.data[A * 4 + 3] !== tex.data[B * 4 + 3] || Math.abs(tex.data[A * 4 + 1] - tex.data[B * 4 + 1]) > 12) diff++;
     }
     assert(diff / all > 0.15, `${kind}: drawings 0 and 1 differ in only ${(100 * diff / all).toFixed(0)}% of places`);
@@ -1643,7 +1688,7 @@ await test('layouts: each has its own track, start, pit lane and racing line; an
   const L = saved.layouts[0], old = { ...saved, version: 4, track: L.track, start: L.start, pit: L.pit, line: L.line };
   delete old.layouts; delete old.layout;
   const o = parseProject(JSON.stringify(old));
-  assert(o.version === 6 && o.layouts.length === 1 && o.layout === 0 && o.layouts[0].name === 'Main', 'an older file');
+  assert(o.version === 7 && o.layouts.length === 1 && o.layout === 0 && o.layouts[0].name === 'Main', 'an older file');
   assert(JSON.stringify(o.layouts[0]) === JSON.stringify(parseProject(serialize(p)).layouts[0]) && o.track.nodes.length === p.track.nodes.length && o.pit.enabled, 'an older file keeps its track, start, pit lane and line');
 
   // a second layout is separate from the first; what is not a layout's is shared
@@ -1903,6 +1948,14 @@ await test('dds: the tree picture is stored compressed, laid out as Kunos does, 
   const D = deriveTrack(p), kn = readKn5(sceneToKn5(buildScene(p, D, { maxTerrainVerts: 2000 }), 'x', {}));
   const inside = kn.textures.find(t => t.name === 'tb_tree.dds');
   assert(inside && inside.size === bytes.length, `tb_tree.dds in the model: ${inside && inside.size} bytes`);
+  assert(!kn.textures.some(t => t.name === 'tb_treeAu.dds'), 'the Australian trees are left out of a track without any');
+  // the Australian trees the same way, with their own material, and only in a track that has some
+  const pa = sampleProject(); pa.areas.push({ kind: 'trees', points: [{ x: 300, z: -200 }, { x: 420, z: -200 }, { x: 420, z: -80 }, { x: 300, z: -80 }], density: 30, tree: 'bush', height: 10, edge: true });
+  const Da = deriveTrack(pa), sa = buildScene(pa, Da, { maxTerrainVerts: 2000 }), ka = readKn5(sceneToKn5(sa, 'x', {}));
+  const au = getTexture('treeAu'), auIn = ka.textures.find(t => t.name === 'tb_treeAu.dds'), auMat = ka.materials.find(m => m.name === 'tb_treeAu');
+  assert(auIn && auIn.size < au.w * au.h * 4 / 2.9 && auIn.size > au.w * au.h, `tb_treeAu.dds in the model: ${auIn && auIn.size} bytes`);
+  assert(auMat && auMat.shader === 'ksPerPixelAT' && auMat.alphaTested === 1 && auMat.textures.txDiffuse === 'tb_treeAu.dds' && !ka.textures.some(t => t.name === 'tb_tree.dds'), `material ${JSON.stringify(auMat)}`);
+  assert(ka.meshes.some(m => /^trees_treeAu/.test(m.name) && ka.materials[m.material].name === 'tb_treeAu'), 'bushland meshes in the model');
   return `${(bytes.length / 1048576).toFixed(1)} MB instead of ${(tex.w * tex.h * 4 * 4 / 3 / 1048576).toFixed(1)}; colour off by ${(err / n).toFixed(1)} of 255 on average`;
 });
 
@@ -2122,6 +2175,81 @@ await test('kerbs: kept by hand they stay where they were put, and are saved', (
   checkMeshes(wrapScene);
   assert(wrapScene.overlay.kerbs[0].inner.length / 2 >= Math.floor(40 / P.ds), 'a kerb across the start of the lap is cut short');
   return `${auto.length} automatic kerbs taken over in place; a kerb held its corner to ${(Math.hypot(after[0] - before[0], after[1] - before[1]) * 100).toFixed(0)} cm when the lap changed by ${Math.abs(Dm.length - L).toFixed(0)} m`;
+});
+
+await test('ground: green, dry or sandy grass, sand or red dirt: the same meshes with other pictures', async () => {
+  // the saved form
+  assert(newProject().terrain.ground === 'lush' && Object.keys(GROUND_TYPES).join() === 'lush,dry,sandy,sand,reddirt' && Object.keys(GROUND_STYLES).join() === Object.keys(GROUND_TYPES).join(), 'the kinds on offer');
+  assert(normalize({ terrain: { ground: 'moon' } }).terrain.ground === 'lush' && normalize({ terrain: {} }).terrain.ground === 'lush', 'an unknown ground is green grass');
+  const p = sampleProject(); p.terrain.ground = 'sandy';
+  assert(parseProject(serialize(p)).terrain.ground === 'sandy', 'saved and loaded');
+  assert(parseProject(JSON.stringify({ format: 'ac-track-builder', version: 6, terrain: { margin: 200 } })).terrain.ground === 'lush', 'an older file keeps its green grass');
+
+  // which pictures stand in
+  assert(Object.keys(groundSkin('lush')).length === 0 && Object.keys(groundSkin('moon')).length === 0, 'green grass uses the usual pictures');
+  for (const g of Object.keys(GROUND_STYLES).filter(k => k !== 'lush')) {
+    const skin = groundSkin(g);
+    assert(skin.grass === `grass_${g}` && skin.tint === `tint_${g}` && skin.wear === `wear_${g}`, `${g}: ${JSON.stringify(skin)}`);
+    for (const n of Object.values(skin)) assert(textureNames().includes(n), `${n} is not a texture`);
+  }
+  assert(texOf({ skin: groundSkin('sandy') }, 'grass') === 'grass_sandy' && texOf({ skin: {} }, 'grass') === 'grass' && texOf({ skin: groundSkin('sandy') }, 'asphalt') === 'asphalt' && texOf(null, 'tint') === 'tint', 'texOf');
+
+  // what they look like: average colour, and how much they vary
+  const look = name => {
+    const t = getTexture(name); let r = 0, g = 0, b = 0, n = 0, a = 0;
+    for (let i = 0; i < t.data.length; i += 4) { const w = t.data[i + 3]; r += t.data[i] * w; g += t.data[i + 1] * w; b += t.data[i + 2] * w; a += w; n++; }
+    return { r: r / a, g: g / a, b: b / a, bright: (r + g + b) / a / 3, w: t.w, h: t.h };
+  };
+  const L = Object.fromEntries(['grass', 'grass_dry', 'grass_sandy', 'grass_sand', 'grass_reddirt'].map(n => [n, look(n)]));
+  const say = JSON.stringify(Object.fromEntries(Object.entries(L).map(([k, v]) => [k, [v.r, v.g, v.b].map(Math.round)])));
+  for (const v of Object.values(L)) assert(v.w === 1024 && v.h === 1024, 'ground pictures are 1024 square');
+  assert(L.grass.g > L.grass.r + 10, `green grass is green: ${say}`);
+  assert(L.grass_dry.r > L.grass_dry.g && L.grass_dry.g > L.grass_dry.b + 30 && L.grass_dry.bright > L.grass.bright + 20, `dry grass is straw coloured: ${say}`);
+  assert(L.grass_sandy.r > L.grass_sandy.g && L.grass_sandy.bright > L.grass_dry.bright + 10 && L.grass_sand.bright > L.grass_sandy.bright + 10, `sandy grass is paler than dry grass, sand paler still: ${say}`);
+  assert(L.grass_sand.r - L.grass_sand.b < 70 && L.grass_sand.bright > 150, `sand is pale: ${say}`);
+  assert(L.grass_reddirt.r > L.grass_reddirt.g + 45 && L.grass_reddirt.g > L.grass_reddirt.b + 15, `red dirt is red: ${say}`);
+  // sandy grass is sand with grass on about half of it: a texel is one or the other
+  const ts = getTexture('grass_sandy'); let pale = 0;
+  for (let i = 0; i < ts.data.length; i += 4) if (ts.data[i] + ts.data[i + 1] + ts.data[i + 2] > 3 * 160) pale++;
+  assert(pale / (ts.w * ts.h) > 0.25 && pale / (ts.w * ts.h) < 0.75, `${(100 * pale / (ts.w * ts.h)).toFixed(0)}% of sandy grass is bare sand`);
+  // every ground repeats without a seam: the left edge matches the right as well as neighbours inside do
+  for (const n of Object.keys(L)) {
+    const t = getTexture(n), d = (x0, x1) => { let s = 0; for (let y = 0; y < t.h; y++) for (let c = 0; c < 3; c++) s += Math.abs(t.data[(y * t.w + x0) * 4 + c] - t.data[(y * t.w + x1) * 4 + c]); return s / t.h / 3; };
+    assert(d(t.w - 1, 0) < d(300, 301) * 1.5 + 2, `${n}: seam ${d(t.w - 1, 0).toFixed(1)} against ${d(300, 301).toFixed(1)} inside`);
+  }
+  // the patches of colour and the worn strip lie in the same places whatever the ground: only their colour differs
+  for (const g of ['dry', 'sandy', 'sand', 'reddirt']) for (const part of ['tint', 'wear']) {
+    const a = getTexture(part), b = getTexture(`${part}_${g}`);
+    assert(a.w === b.w && a.h === b.h, `${part}_${g}: size`);
+    let same = true, differs = false;
+    for (let i = 0; i < a.data.length; i += 4) { if (a.data[i + 3] !== b.data[i + 3]) same = false; if (a.data[i + 3] > 40 && Math.abs(a.data[i] - b.data[i]) > 12) differs = true; }
+    assert(same && differs, `${part}_${g}: ${same ? 'the same colour as on green grass' : 'covers other places than on green grass'}`);
+  }
+  assert(alphaAt(getTexture('tint_sandy'), 0.3, 0.7) === alphaAt(getTexture('tint'), 0.3, 0.7), 'tint alpha');
+
+  // the scene: the same meshes and materials; only scene.skin differs
+  const D = deriveTrack(p), sandy = buildScene(p, D, { maxTerrainVerts: 2000 });
+  const q = sampleProject(), green = buildScene(q, deriveTrack(q), { maxTerrainVerts: 2000 });
+  assert(sandy.skin.grass === 'grass_sandy' && Object.keys(green.skin).length === 0, 'scene.skin');
+  assert(sandy.meshes.length === green.meshes.length && sandy.meshes.every((m, i) => m.name === green.meshes[i].name && m.mat === green.meshes[i].mat && m.idx.length === green.meshes[i].idx.length), 'the meshes do not depend on the ground');
+  assert(sandy.meshes.filter(m => /^1GRASS/.test(m.name)).every(m => m.mat === 'grass' && m.physical), 'it drives as grass');
+
+  // in the game's model: material tb_grass with the sandy picture; the green one is not packed
+  const kn = readKn5(sceneToKn5(sandy, 'x', {})), tex = kn.textures.map(t => t.name), mat = name => kn.materials.find(m => m.name === name);
+  assert(tex.includes('tb_grass_sandy.dds') && tex.includes('tb_tint_sandy.dds') && tex.includes('tb_wear_sandy.dds') && !tex.includes('tb_grass.dds') && !tex.includes('tb_tint.dds') && !tex.includes('tb_wear.dds'), `textures ${tex}`);
+  assert(mat('tb_grass').textures.txDiffuse === 'tb_grass_sandy.dds' && mat('tb_tint').textures.txDiffuse === 'tb_tint_sandy.dds' && mat('tb_wear').textures.txDiffuse === 'tb_wear_sandy.dds' && mat('tb_asphalt').textures.txDiffuse === 'tb_asphalt.dds', 'materials');
+  for (const m of kn.materials) assert(!m.textures.txDiffuse || tex.includes(m.textures.txDiffuse), `${m.name} wants ${m.textures.txDiffuse}, which is not in the model`);
+  const kg = readKn5(sceneToKn5(green, 'x', {}));
+  assert(kg.textures.some(t => t.name === 'tb_grass.dds') && !kg.textures.some(t => /sandy/.test(t.name)) && kg.materials.find(m => m.name === 'tb_grass').textures.txDiffuse === 'tb_grass.dds', 'green grass as before');
+  // 3D grass: asked for on grass of any kind, not on bare sand or dirt
+  const ext = async ground => { const pp = sampleProject(); pp.terrain.ground = ground; const DD = deriveTrack(pp); return Object.fromEntries((await buildAcFiles(pp, DD, buildScene(pp, DD, { maxTerrainVerts: 2000 }))).files.map(f => [f.path, f.data]))['extension/ext_config.ini']; };
+  for (const g of ['lush', 'dry', 'sandy']) assert((await ext(g)).includes('GRASS_MATERIALS = tb_grass'), `${g}: 3D grass`);
+  for (const g of ['sand', 'reddirt']) { assert(GROUND_STYLES[g].bare && !(await ext(g)).includes('[GRASS_FX]'), `${g}: no 3D grass`); }
+  // and in the Blender file
+  const j = readGlb(await sceneToGlb(p, sandy)).json, gm = j.materials.find(m => m.name === 'tb_grass');
+  const img = j.images[j.textures[gm.pbrMetallicRoughness.baseColorTexture.index].source];
+  assert(img.name === 'tb_grass_sandy' && !j.images.some(i => i.name === 'tb_grass'), `glb grass image ${img.name}`);
+  return say;
 });
 
 lines.push('', failed ? `<span class="bad">${failed} failed</span>, ${passed} passed` : `<span class="ok">all ${passed} passed</span>`);

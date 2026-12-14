@@ -3,12 +3,13 @@
 import { KERB_KEYS, KERB_WIDTH, MAX_KERBS } from './kerbs.js';
 
 export const FORMAT = 'ac-track-builder';
-export const VERSION = 6;      // 2: extras.barrierHeight is the height of the rail you see (it was twice that in version 1)
+export const VERSION = 7;      // 2: extras.barrierHeight is the height of the rail you see (it was twice that in version 1)
                                // 3: runoff and gravel areas, hand-drawn barriers, scenery, pit garages and speed-limit lines
                                // 4: areas of trees, and the racing line (points moved by hand, AI line on export)
                                // 5: several layouts (track, start, pit lane and racing line each), service roads,
                                //    buildings, gantries and cranes
                                // 6: kerbs of four kinds that can be kept by hand (per layout), how much rubber, woods thick at their edges
+                               // 7: Western Australian trees, and ground other than green grass (terrain.ground)
 
 export const CAR_PRESETS = {
   gt:      { label: 'GT car',     length: 4.60, width: 2.00, height: 1.25, wheelbase: 2.70, wheel: 0.34, open: false },
@@ -20,7 +21,14 @@ export const CAR_PRESETS = {
 /** What an outline can be filled with: ground that is painted, or trees. */
 export const AREA_KINDS = { tarmac: 'Tarmac runoff', gravel: 'Gravel trap', trees: 'Trees' };
 /** What grows in an area of trees. */
-export const TREE_TYPES = { mixed: 'Mixed woodland', broadleaf: 'Broadleaf', conifer: 'Conifer', birch: 'Birch', poplar: 'Poplar' };
+export const TREE_TYPES = {
+  mixed: 'Mixed woodland', broadleaf: 'Broadleaf', conifer: 'Conifer', birch: 'Birch', poplar: 'Poplar',
+  // Western Australia (flora.js)
+  bush: 'Perth bushland (mixed)', jarrah: 'Jarrah / marri', whitegum: 'White gum (tuart, wandoo)', paperbark: 'Paperbark', sheoak: 'Sheoak',
+  banksia: 'Banksia', grasstree: 'Grass tree', scrub: 'Low scrub', christmas: 'WA Christmas tree'
+};
+/** What the ground is made of (GROUND_STYLES in textures.js paints them). */
+export const GROUND_TYPES = { lush: 'Green grass', dry: 'Dry summer grass', sandy: 'Sandy grass', sand: 'Sand', reddirt: 'Red dirt' };
 export const TREE_DEFAULTS = { density: 30, tree: 'mixed', height: 10, edge: true };
 /** The areas that are painted ground (runoff, gravel), which barriers go round and grass keeps off. */
 export const paintedAreas = project => project.areas.filter(a => a.kind !== 'trees');
@@ -149,7 +157,7 @@ export function newProject() {
     barriers: [],              // { type, closed, smooth, points: [{ x, z }] }      hand-drawn barriers
     // scenery: { kind, x, z, rot (deg, the way its front faces), size (m) } and, for the kinds that have them, style, depth and height
     items: [],
-    terrain: { enabled: true, margin: 120, cell: 4, verge: 6, hills: 0, hillScale: 160, seed: 1, grassFx: true },
+    terrain: { enabled: true, margin: 120, cell: 4, verge: 6, hills: 0, hillScale: 160, seed: 1, grassFx: true, ground: 'lush' },
     car: { preset: 'gt', x: 0, z: 0, heading: 0, visible: true },
     detail: { step: 1.5 }
   });
@@ -301,6 +309,7 @@ export function normalize(input) {
   out.terrain.hillScale = num(tr.hillScale, 160, 20, 2000);
   out.terrain.seed = Math.round(num(tr.seed, 1, 0, 999999));
   out.terrain.grassFx = tr.grassFx !== false;
+  out.terrain.ground = pick(tr.ground, Object.keys(GROUND_TYPES), 'lush');
 
   const c = p.car || {};
   out.car.preset = pick(c.preset, Object.keys(CAR_PRESETS), 'gt');

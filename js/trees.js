@@ -6,6 +6,8 @@ import { TREE_SHAPES, TREE_VARIANTS } from './textures.js';
 import { pointInPoly } from './areas.js';
 
 export const TREE_KINDS = Object.keys(TREE_SHAPES);
+/** Mixtures: 'mixed' is a European wood, 'bush' the bushland round Perth. Any other name is one kind of tree. */
+export const TREE_MIXES = ['mixed', 'bush'];
 export const MAX_TREES = 30000;          // in the whole project
 
 /** Metres between neighbouring trees for a density of 1 (parkland) to 100 (thick wood). */
@@ -30,7 +32,16 @@ function patch(x, z, k) {
 export function treeAt(x, z, kind, height, salt = 0) {
   const i = Math.round(x * 16), j = Math.round(z * 16), h = k => hash(i, j, k + salt * 16);
   let type = kind;
-  if (!TREE_SHAPES[type]) {
+  if (type === 'bush') {
+    // Perth bushland: stands of jarrah and marri with pale gums among them, banksia and sheoak woodland
+    // on the sand between, and grass trees and scrub underneath it all
+    const stand = patch(x / 60, z / 60, 93), tall = Math.max(0.06, Math.min(0.7, 0.3 + 1.7 * (stand - 0.5))), r = h(1);
+    if (r < tall) type = r < tall * 0.68 ? 'jarrah' : 'whitegum';
+    else {
+      const q = (r - tall) / (1 - tall);
+      type = q < 0.28 ? 'banksia' : q < 0.42 ? 'sheoak' : q < 0.64 ? 'grasstree' : q < 0.92 ? 'scrub' : q < 0.96 ? 'christmas' : 'paperbark';
+    }
+  } else if (!TREE_SHAPES[type]) {
     // mixed: stands of conifers here, broadleaves there, with birches and the odd poplar among them
     const stand = patch(x / 55, z / 55, 91), conifer = Math.max(0.04, Math.min(0.85, 0.3 + 1.7 * (stand - 0.5))), r = h(1);
     type = r < conifer ? 'conifer' : r < conifer + 0.17 ? 'birch' : r < conifer + 0.23 ? 'poplar' : 'broadleaf';

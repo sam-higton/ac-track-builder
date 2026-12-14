@@ -17,6 +17,7 @@ import { roadPoint } from './track.js';
 import { paintedAreas } from './model.js';
 import { serviceAreas, otherLayoutAreas, gateRuns } from './roads.js';
 import { EDGE_BAND, EDGE_FADE, edgeThinned } from './trees.js';
+import { groundSkin } from './textures.js';
 
 export { deriveTrack } from './track.js';
 
@@ -32,7 +33,9 @@ export function buildScene(project, D, opts = {}) {
     overlay: { kerbs: [], barriers: [], grid: [], boxes: [], terrain: null, garage: null, trees: {}, treeCounts: [] },      // treeCounts[i]: trees planted in project.areas[i]
     info: { length: 0, width: 0, pitboxes: 0, clockwise: true, tris: 0, verts: 0, rails: 0 },
     warnings: [...D.warnings],
-    bounds: { min: [-50, 0, -50], max: [50, 0, 50] }
+    bounds: { min: [-50, 0, -50], max: [50, 0, 50] },
+    // which pictures the ground's materials (grass, tint, wear) show: {} for green grass (see groundSkin)
+    skin: groundSkin(project.terrain.ground)
   };
   let base = null;
   // Alpha-blended meshes, bottom layer first: grass tint, worn verge, rubber, then what you see through
